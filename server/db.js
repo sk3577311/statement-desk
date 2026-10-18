@@ -178,7 +178,7 @@ function open(url = require('./config').DATABASE_URL) {
       const done = new Set((await t.query('SELECT id FROM schema_migrations')).rows.map(r => r.id));
       for (const m of MIGRATIONS) {
         if (done.has(m.id)) continue;
-        await t.query(m.sql);
+        await t.query(m.sql); // nosemgrep: ajinabraham.njsscan.database.sql_injection.node_sqli_injection -- fixed migration SQL from this file, never user input
         await t.query('INSERT INTO schema_migrations (id, name, applied_at) VALUES ($1, $2, $3)', [m.id, m.name, Date.now()]);
       }
     });
