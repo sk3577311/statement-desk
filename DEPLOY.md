@@ -6,7 +6,7 @@ Everything here costs ₹0. The one optional cost is your own domain name. Until
 |---|---|---|
 | App server | Render web service, Singapore | Sleeps after 15 min without visitors; the first request then takes about a minute. 750 instance hours a month (enough for one always-on service). 0.1 CPU, 512 MB. No disk, which is why the database is elsewhere. Outgoing SMTP ports are blocked, which is why email uses an HTTP API |
 | Database | Neon Postgres, Singapore (`aws-ap-southeast-1`) | 1 GB storage, 100 compute-hours a month, sleeps after 5 min idle, 6-hour point-in-time restore |
-| Email | Brevo transactional API | 300 emails a day |
+| Email | Resend HTTP API (or Brevo) | Resend free: about 100 emails a day, 3,000 a month (verify on resend.com/pricing) |
 | Backups | GitHub Actions (this repo) | Nightly encrypted dump, kept 30 days |
 | Security checks | GitHub Actions + Dependabot | Tests, dependency audit, secret scan, static analysis on every push. Render only deploys when they all pass |
 
@@ -16,7 +16,7 @@ Data is stored in Singapore (no Indian region is offered on either free plan). S
 
 ## 1. Lock down your accounts first
 
-Turn on two-step sign-in on **GitHub, Render, Neon, Brevo** and, later, **Razorpay**. Use a personal email, not your work one, for every account and for the app's operator login.
+Turn on two-step sign-in on **GitHub, Render, Neon, Resend** and, later, **Razorpay**. Use a personal email, not your work one, for every account and for the app's operator login.
 
 ## 2. Database: Neon
 1. Sign up at neon.com. Create a project named `statement-desk`, region **Asia Pacific (Singapore)**, Postgres 17.
@@ -25,17 +25,18 @@ Turn on two-step sign-in on **GitHub, Render, Neon, Brevo** and, later, **Razorp
    - **Direct** (no `-pooler`) → this is `BACKUP_DATABASE_URL` for backups.
 3. The app creates its tables on first start; you run nothing by hand.
 
-## 3. Email: Brevo
-1. Sign up at brevo.com. Add and verify the sender address you will send from, under **Senders, domains & dedicated IPs**. With your own domain later, authenticate the domain (DKIM/SPF) so mail does not land in spam.
-2. Go to **SMTP & API → API keys**, create a key, and keep it for step 4.
+## 3. Email: Resend (or Brevo)
+1. Sign up at resend.com and create an API key (**API Keys**, sending access). Keep it for step 4.
+2. Without your own domain, Resend only lets you send from `onboarding@resend.dev`, and only to your own Resend account email. That is enough for the operator login and testing. Before real customers, add your domain under **Domains** and publish the DKIM/SPF records it shows.
+3. Brevo also works: set `BREVO_API_KEY` instead of `RESEND_API_KEY` (verify a sender under **Senders, domains & dedicated IPs**, key under **SMTP & API**).
 
 ## 4. App: Render
 1. Sign up at render.com with GitHub and give it access to `statement-desk` only.
 2. Click **New → Blueprint** and pick the repo. Render reads `render.yaml` and asks for these values:
    - `APP_URL`: `https://statement-desk.onrender.com`. If Render says the name is taken, use the URL it gives you, exactly, with no trailing slash.
    - `DATABASE_URL`: the Neon **pooled** string
-   - `BREVO_API_KEY`: from step 3
-   - `MAIL_FROM`: `Statement Desk <the-sender-you-verified@…>`
+   - `RESEND_API_KEY`: from step 3
+   - `MAIL_FROM`: `Statement Desk <onboarding@resend.dev>` for now, later an address on your verified domain
    - `OPERATOR_EMAILS`: your personal email
    - Razorpay fields: leave empty for now. Payments stay switched off in production until you fill them.
 3. Click **Apply**. The first deploy waits for GitHub CI to pass.
@@ -63,12 +64,12 @@ Create a free job at cron-job.org that requests `https://<your-app>/livez` every
 1. Buy the domain and put its DNS on Cloudflare (free).
 2. Add it under the service's **Custom Domains** on Render, and create the DNS record Render shows.
 3. Change `APP_URL` to the new address.
-4. Authenticate the domain in Brevo.
+4. Verify the domain in Resend (add its DKIM/SPF records).
 
 ## When to start paying
 - **First paying customer:** move Render to its smallest paid plan. A one-minute cold start is not acceptable to someone paying you.
 - **Neon storage near 1 GB, or compute hours running out:** move to Neon's paid plan.
-- **More than 300 emails a day:** Brevo paid, or Amazon SES.
+- **More than 300 emails a day:** Resend paid, or Amazon SES.
 
 ## Taking payments (when you have pilots)
 1. Activate Razorpay; it will review your website, so publish privacy, terms and refund pages first.

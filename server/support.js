@@ -76,13 +76,22 @@ async function audit(db, req, action, { workspaceId = req?.ws?.id ?? null, targe
 /* ---------- mail ---------- */
 const outbox = []; // dev/test only
 let transport = null;
-// Email transports, in order: Brevo HTTP API (works on hosts that block SMTP ports, such as Render's free tier),
+const mailHtml = text => '<div style="font-family:system-ui,sans-serif;font-size:15px;line-height:1.5">' +
+  text.split('\n').map(l => l.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/(https?:\/\/\S+)/g, '<a href="$1">$1</a>')).join('<br>') + '</div>';
+// Email transports, in order: Resend or Brevo HTTP API (work on hosts that block SMTP ports, such as Render's free tier),
 // SMTP, then (outside production only) an in-memory outbox printed to the console.
 async function sendMail(to, subject, text) {
+  if (cfg.RESEND_API_KEY) {
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST', headers: { authorization: `Bearer ${cfg.RESEND_API_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ from: cfg.MAIL_FROM, to: [to], subject, text, html: mailHtml(text) }),
+    });
+    if (res.status !== 200) throw new Error(`Email provider refused the message (${res.status}): ${(await res.text()).slice(0, 200)}`);
+    return;
+  }
   if (cfg.BREVO_API_KEY) {
     const from = cfg.MAIL_FROM.match(/^\s*(.*?)\s*<([^>]+)>\s*$/) || [null, cfg.APP_NAME, cfg.MAIL_FROM];
-    const html = '<div style="font-family:system-ui,sans-serif;font-size:15px;line-height:1.5">' +
-      text.split('\n').map(l => l.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/(https?:\/\/\S+)/g, '<a href="$1">$1</a>')).join('<br>') + '</div>';
+    const html = mailHtml(text);
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST', headers: { 'api-key': cfg.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
       body: JSON.stringify({ sender: { name: from[1] || cfg.APP_NAME, email: from[2] }, to: [{ email: to }], subject, textContent: text, htmlContent: html }),

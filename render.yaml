@@ -21,9 +21,9 @@ services:
         sync: false
       - key: DATABASE_URL        # Neon "pooled" connection string
         sync: false
-      - key: BREVO_API_KEY
+      - key: RESEND_API_KEY
         sync: false
-      - key: MAIL_FROM           # e.g. Statement Desk <no-reply@yourdomain.in>, a sender verified in Brevo
+      - key: MAIL_FROM           # e.g. Statement Desk <no-reply@yourdomain.in>, a sender verified in Resend (or onboarding@resend.dev for testing)
         sync: false
       - key: OPERATOR_EMAILS
         sync: false
