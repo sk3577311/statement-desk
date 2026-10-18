@@ -7,10 +7,11 @@
     "start": "node server/index.js",
     "dev": "NODE_ENV=development node server/index.js",
     "build": "node scripts/build-web.js",
-    "test:api": "node --test tests/api.test.js",
+    "test:api": "node --test tests/api.test.js tests/seed.test.js",
     "test:e2e": "python3 tests/e2e.py",
     "test": "npm run build && npm run test:api && npm run test:e2e && npm run test:explorer",
-    "test:explorer": "python3 tests/explorer/run_tests.py"
+    "test:explorer": "python3 tests/explorer/run_tests.py",
+    "seed:demo": "node scripts/seed-demo.js"
   },
   "keywords": [],
   "author": "",

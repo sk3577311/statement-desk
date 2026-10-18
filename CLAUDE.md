@@ -5,6 +5,7 @@ Multi-tenant SaaS for monthly bank-statement review (accounting firms + individu
 ## Commands
 - `npm install && npm run build` — build copies libraries/fonts into `web/` and writes `dist/bank-explorer.html`. Re-run after editing anything in `explorer-src/`.
 - `npm run dev` — http://localhost:3000 (emails print to the terminal; payments are simulated).
+- `npm run seed:demo` — demo firm + 3 logins (passwords printed once); `-- --reset` to recreate.
 - `npm run test:api` — security/API tests (node:test). Must stay green.
 - `npm run test:e2e` — browser journey (Python Playwright). Needs `pip install playwright && python -m playwright install chromium`.
 - `npm run test:explorer` — offline explorer regression (52 checks). Regenerate fixtures with `python3 tests/explorer/gen_tests.py`.

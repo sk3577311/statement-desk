@@ -21,6 +21,15 @@ npm run dev            # http://localhost:3000
 
 In development, emails such as confirmation links and invites are printed in the terminal, and payments run in **test mode**: the Upgrade button simulates a successful payment.
 
+## Demo
+
+```bash
+npm run seed:demo              # prints three logins with random passwords
+npm run seed:demo -- --reset   # recreate the demo and get new passwords
+```
+
+This creates "Demo · Rao & Associates" (Firm plan, 8 invented clients across all four statuses, assigned staff, merchant rules and activity) and a personal Free workspace. It gives you three logins: owner (sees everything), staff (5 assigned clients) and viewer (2 clients, read-only). Load the invented statements in `demo/statements/` into the explorer. The seed refuses to run in production unless you pass `--allow-production`, for a dedicated demo server.
+
 ## Tests
 
 ```bash
