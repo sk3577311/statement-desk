@@ -1,11 +1,22 @@
 version: 2
 updates:
+  # Minor and patch updates are grouped into one weekly pull request; CI must pass before merging.
+  # Major versions (breaking changes) are ignored here and upgraded deliberately, one at a time.
   - package-ecosystem: npm
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    groups:
+      minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    groups:
+      actions:
+        patterns: ['*']
