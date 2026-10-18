@@ -1,0 +1,363 @@
+<title>Bank Transaction Explorer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Sora:wght@500;600;700&display=swap">
+<style>
+/* Layout: passbook ledger. Upload desk on top, statement totals, then the amount-band ledger beside its chart, then the entries. */
+:root{
+  --bg:#eef2f4; --surface:#ffffff; --surface-2:#f5f8f9; --ink:#132029; --ink-2:#4a5b66; --ink-3:#7a8a94;
+  --line:#d6dee3; --line-2:#e6ecef;
+  --accent:#145c7a; --accent-ink:#ffffff; --accent-soft:#dcebf2;
+  --credit:#1d7a4e; --credit-soft:#dcf1e5; --debit:#b23b2e; --debit-soft:#f8e1dd;
+  --warn:#9a6200; --warn-soft:#fdf0d6; --ok:#1d7a4e; --ok-soft:#dcf1e5;
+  --band-0:#b9d6e3; --band-1:#82b6cd; --band-2:#4b92b3; --band-3:#246f92; --band-4:#0f4a66;
+  --f-display:"Sora", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-body:"IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --f-mono:"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --r:10px; --r-sm:6px;
+}
+@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
+  --bg:#0d151a; --surface:#142027; --surface-2:#18262e; --ink:#e3ecf0; --ink-2:#a8b8c1; --ink-3:#7a8d98;
+  --line:#2a3a44; --line-2:#22313a;
+  --accent:#5fb3d6; --accent-ink:#06202c; --accent-soft:#183847;
+  --credit:#5fcf95; --credit-soft:#16392a; --debit:#f08a7c; --debit-soft:#43231f;
+  --warn:#f2bb55; --warn-soft:#3d2f12; --ok:#5fcf95; --ok-soft:#16392a;
+  --band-0:#1e4a5e; --band-1:#2a6a86; --band-2:#3e8eb0; --band-3:#6db3d1; --band-4:#a9d6e9;
+  color-scheme:dark }}
+:root[data-theme="dark"]{
+  --bg:#0d151a; --surface:#142027; --surface-2:#18262e; --ink:#e3ecf0; --ink-2:#a8b8c1; --ink-3:#7a8d98;
+  --line:#2a3a44; --line-2:#22313a;
+  --accent:#5fb3d6; --accent-ink:#06202c; --accent-soft:#183847;
+  --credit:#5fcf95; --credit-soft:#16392a; --debit:#f08a7c; --debit-soft:#43231f;
+  --warn:#f2bb55; --warn-soft:#3d2f12; --ok:#5fcf95; --ok-soft:#16392a;
+  --band-0:#1e4a5e; --band-1:#2a6a86; --band-2:#3e8eb0; --band-3:#6db3d1; --band-4:#a9d6e9;
+  color-scheme:dark }
+
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg); color:var(--ink); font-family:var(--f-body); font-size:14px; line-height:1.5; margin:0}
+.wrap{max-width:1240px; margin:0 auto; padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px)); padding-block:20px 48px; display:grid; gap:20px}
+h1,h2,h3{font-family:var(--f-display); margin:0; text-wrap:balance; letter-spacing:-0.01em}
+h1{font-size:1.55rem; font-weight:700}
+h2{font-size:1.05rem; font-weight:600}
+h3{font-size:.92rem; font-weight:600}
+.muted{color:var(--ink-2)} .small{font-size:.82rem} .tiny{font-size:.75rem}
+.num{font-family:var(--f-mono); font-variant-numeric:tabular-nums; white-space:nowrap}
+.cr{color:var(--credit)} .dr{color:var(--debit)}
+.eyebrow{font-size:.7rem; letter-spacing:.09em; text-transform:uppercase; color:var(--ink-3); font-weight:600}
+button,select,input{font:inherit; color:inherit}
+:focus-visible{outline:2px solid var(--accent); outline-offset:2px}
+.btn{display:inline-flex; align-items:center; gap:8px; border:1px solid var(--line); background:var(--surface); border-radius:var(--r-sm); padding:8px 14px; cursor:pointer; font-weight:500; min-height:38px}
+.btn:hover:not(:disabled){border-color:var(--accent)}
+.btn:disabled{opacity:.45; cursor:not-allowed}
+.btn.primary{background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600}
+.btn.ghost{background:transparent}
+.btn.sm{padding:4px 10px; min-height:30px; font-size:.82rem}
+.panel{background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:18px; min-width:0}
+.row{display:flex; gap:10px; align-items:center; flex-wrap:wrap}
+.spread{display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap}
+
+/* Masthead */
+.mast{display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap}
+.mast .sub{color:var(--ink-2); max-width:62ch}
+.period{font-family:var(--f-mono); font-size:.85rem; color:var(--ink-2); border:1px dashed var(--line); border-radius:var(--r-sm); padding:6px 10px}
+
+/* Upload desk */
+.desk{display:grid; gap:14px; border:1.5px dashed var(--accent); background:linear-gradient(0deg, var(--surface), var(--surface)), var(--surface); position:relative}
+.desk.drag{background:var(--accent-soft)}
+.desk-grid{display:grid; grid-template-columns:auto 1fr auto; gap:12px; align-items:center}
+@media (max-width:720px){.desk-grid{grid-template-columns:1fr}}
+.file-pick{position:relative}
+.file-pick input{position:absolute; inset:0; opacity:0; cursor:pointer; width:100%}
+.file-name{font-family:var(--f-mono); font-size:.85rem; padding:9px 12px; border:1px solid var(--line-2); border-radius:var(--r-sm); background:var(--surface-2); min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.file-name.empty{color:var(--ink-3); font-family:var(--f-body)}
+.desk-actions{display:flex; gap:8px; flex-wrap:wrap}
+.extra{display:flex; gap:14px; flex-wrap:wrap; align-items:end}
+.field{display:grid; gap:4px}
+.field label{font-size:.75rem; color:var(--ink-2); font-weight:500}
+.field input,.field select{border:1px solid var(--line); background:var(--surface); border-radius:var(--r-sm); padding:7px 10px; min-height:36px}
+.status{display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border-radius:var(--r-sm); font-size:.9rem}
+.status.ok{background:var(--ok-soft); color:var(--ink)} .status.err{background:var(--debit-soft); color:var(--ink)} .status.busy{background:var(--accent-soft)} .status.info{background:var(--surface-2); border:1px solid var(--line-2)}
+.status b{font-weight:600}
+.spinner{width:16px; height:16px; border-radius:50%; border:2px solid var(--accent); border-right-color:transparent; animation:spin .8s linear infinite; flex:none; margin-top:2px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.spinner{animation-duration:2.4s}}
+.privacy{font-size:.78rem; color:var(--ink-3)}
+
+/* Sample banner + alerts */
+.banner{display:flex; gap:10px; align-items:center; flex-wrap:wrap; padding:10px 14px; border-radius:var(--r-sm); background:var(--warn-soft); border:1px solid color-mix(in srgb, var(--warn) 35%, transparent); font-size:.88rem}
+.banner .tag{font-family:var(--f-mono); font-size:.72rem; font-weight:600; letter-spacing:.08em; border:1px solid var(--warn); color:var(--warn); padding:1px 6px; border-radius:4px}
+.alerts{display:grid; gap:8px}
+.alert{display:grid; grid-template-columns:auto 1fr; gap:10px; padding:10px 14px; border-radius:var(--r-sm); font-size:.88rem; border:1px solid var(--line)}
+.alert .dot{width:8px; height:8px; border-radius:50%; margin-top:7px}
+.alert.warn{background:var(--warn-soft); border-color:transparent} .alert.warn .dot{background:var(--warn)}
+.alert.ok{background:var(--ok-soft); border-color:transparent} .alert.ok .dot{background:var(--ok)}
+.alert.info .dot{background:var(--accent)}
+.alert .actions{margin-top:6px}
+
+/* Overview tiles */
+.tiles{display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:var(--r); overflow:hidden}
+.tile{background:var(--surface); padding:14px 16px; display:grid; gap:4px; min-width:0}
+.tile .v{font-family:var(--f-mono); font-variant-numeric:tabular-nums; font-size:1.18rem; font-weight:500; overflow-wrap:anywhere}
+.tile .s{font-size:.74rem; color:var(--ink-3)}
+
+/* Controls */
+.controls{display:flex; gap:14px 20px; flex-wrap:wrap; align-items:end}
+.seg{display:inline-flex; border:1px solid var(--line); border-radius:var(--r-sm); overflow:hidden; background:var(--surface)}
+.seg button{border:0; background:transparent; padding:7px 14px; cursor:pointer; min-height:36px; border-right:1px solid var(--line)}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed="true"]{background:var(--accent); color:var(--accent-ink); font-weight:600}
+.search{flex:1 1 220px; min-width:0}
+.search input{width:100%}
+.check{display:flex; gap:8px; align-items:center; font-size:.85rem; min-height:36px; cursor:pointer}
+
+/* Band section */
+.bands{display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:20px}
+@media (max-width:900px){.bands{grid-template-columns:1fr}}
+.chart-box{position:relative; height:280px}
+.chart-box.short{height:240px}
+.sel-chip{display:inline-flex; gap:8px; align-items:center; background:var(--accent-soft); border-radius:999px; padding:4px 6px 4px 12px; font-size:.85rem}
+.sel-chip button{border:0; background:var(--surface); border-radius:999px; padding:2px 10px; cursor:pointer; font-size:.8rem}
+.tbl-wrap{overflow-x:auto; min-width:0; border:1px solid var(--line-2); border-radius:var(--r-sm)}
+table{border-collapse:collapse; width:100%; font-size:.86rem}
+th,td{padding:8px 10px; text-align:left; border-bottom:1px solid var(--line-2); vertical-align:top}
+th{font-size:.72rem; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-3); font-weight:600; background:var(--surface-2); white-space:nowrap}
+td.r,th.r{text-align:right}
+tbody tr:last-child td{border-bottom:0}
+.band-tbl{min-width:420px}
+.band-tbl tbody tr{cursor:pointer}
+.band-tbl tbody tr:hover{background:var(--surface-2)}
+.band-tbl tbody tr.on{background:var(--accent-soft)}
+.band-tbl tfoot td{font-weight:600; border-top:1px solid var(--line); background:var(--surface-2)}
+.swatch{display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:8px; vertical-align:-1px}
+
+/* Transactions table */
+.tx{min-width:900px}
+.tx thead th{position:sticky; top:0; z-index:1}
+.tx th button{all:unset; cursor:pointer; display:inline-flex; gap:4px; align-items:center}
+.tx th button:focus-visible{outline:2px solid var(--accent)}
+.tx td.desc{color:var(--ink-2); font-size:.78rem; max-width:300px; overflow-wrap:anywhere; font-family:var(--f-mono)}
+.tx td.name{font-weight:500; min-width:140px}
+.tx td.date{white-space:nowrap; font-family:var(--f-mono); font-size:.82rem}
+.tx tr.flagged td:first-child{box-shadow:inset 3px 0 0 var(--warn)}
+.flag{display:inline-block; font-size:.68rem; font-weight:600; color:var(--warn); background:var(--warn-soft); border-radius:4px; padding:0 5px; margin-left:6px; white-space:nowrap}
+.cat-sel{border:1px solid var(--line); border-radius:999px; background:var(--surface-2); padding:2px 8px; font-size:.78rem; max-width:230px}
+.cat-sel.manual{border-color:var(--accent); background:var(--accent-soft)}
+.tbl-scroll{max-height:640px; overflow:auto}
+.totals{display:flex; gap:6px 18px; flex-wrap:wrap; font-size:.85rem}
+.pager{display:flex; gap:8px; align-items:center; flex-wrap:wrap}
+.empty{padding:28px; text-align:center; color:var(--ink-3)}
+
+/* Insights */
+.grid2{display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:20px}
+@media (max-width:900px){.grid2{grid-template-columns:1fr}}
+.list-tbl td{padding:6px 8px}
+.toast{position:fixed; left:50%; bottom:calc(16px + env(safe-area-inset-bottom, 0px)); transform:translateX(-50%); background:var(--ink); color:var(--bg); padding:10px 14px; border-radius:var(--r-sm); display:flex; gap:10px; align-items:center; flex-wrap:wrap; max-width:calc(100vw - 32px); z-index:20; font-size:.88rem; box-shadow:0 8px 24px rgba(0,0,0,.25)}
+.toast .btn{background:var(--bg); color:var(--ink); border-color:transparent}
+details.settings summary{cursor:pointer; font-family:var(--f-display); font-weight:600}
+details.settings[open] summary{margin-bottom:12px}
+.rules-list{display:grid; gap:6px; max-height:220px; overflow:auto}
+.rules-list div{display:flex; justify-content:space-between; gap:10px; align-items:center; border-bottom:1px solid var(--line-2); padding:4px 0; font-size:.85rem}
+.help ol{padding-left:1.2rem; margin:6px 0} .help li{margin:3px 0} .help p{max-width:72ch; margin:6px 0}
+code{font-family:var(--f-mono); font-size:.85em; background:var(--surface-2); padding:1px 4px; border-radius:4px}
+.hide-sm{} @media (max-width:560px){.hide-sm{display:none}}
+</style>
+
+<div class="wrap" id="app">
+  <header class="mast">
+    <div>
+      <div class="eyebrow">Monthly statement review</div>
+      <h1>Bank Transaction Explorer</h1>
+      <p class="sub small" style="margin:4px 0 0">Load a bank statement or your tracker, then click any amount band to see the entries behind it.</p>
+    </div>
+    <div class="period" id="period" hidden></div>
+  </header>
+
+  <section class="panel desk" id="desk" aria-labelledby="desk-h">
+    <div class="spread">
+      <h2 id="desk-h">Statement file</h2>
+      <span class="privacy">Read and processed inside this browser. The file is not sent anywhere.</span>
+    </div>
+    <div class="desk-grid">
+      <span class="btn file-pick"><span>Choose file</span><input type="file" id="file" accept=".xlsx,.xls,.xlsm,.csv,.pdf,application/pdf,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" aria-label="Choose a statement file"></span>
+      <div class="file-name empty" id="file-name">No file selected · Excel (.xlsx, .xls), CSV or PDF</div>
+      <div class="desk-actions">
+        <button class="btn primary" id="process" disabled>Upload &amp; Process File</button>
+        <button class="btn ghost" id="reset">Reset</button>
+      </div>
+    </div>
+    <div class="extra">
+      <div class="field" id="pw-field" hidden>
+        <label for="pdf-pw">PDF password</label>
+        <input type="password" id="pdf-pw" autocomplete="off" placeholder="Statement password">
+      </div>
+      <div class="field" id="sheet-field" hidden>
+        <label for="sheet">Worksheet</label>
+        <select id="sheet"></select>
+      </div>
+    </div>
+    <div class="status" id="status" hidden role="status" aria-live="polite"></div>
+  </section>
+
+  <div class="banner" id="sample-banner" hidden>
+    <span class="tag">SAMPLE</span>
+    <span>These are invented example transactions so you can try the dashboard. Choose your statement above to replace them.</span>
+  </div>
+
+  <section id="dash" hidden>
+    <div style="display:grid; gap:20px">
+      <div class="alerts" id="alerts"></div>
+
+      <section aria-label="Statement totals" class="tiles" id="tiles"></section>
+
+      <section class="panel controls" aria-label="Filters">
+        <div class="field">
+          <label id="dir-l">Transactions</label>
+          <div class="seg" role="group" aria-labelledby="dir-l" id="dir">
+            <button data-v="all" aria-pressed="true">All</button>
+            <button data-v="D" aria-pressed="false">Debits only</button>
+            <button data-v="C" aria-pressed="false">Credits only</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="basis">Amount basis</label>
+          <select id="basis">
+            <option value="txn">Transaction amount</option>
+            <option value="dr">Debit amount</option>
+            <option value="cr">Credit amount</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="cat">Type</label>
+          <select id="cat"></select>
+        </div>
+        <div class="field search">
+          <label for="q">Search</label>
+          <input type="search" id="q" placeholder="Merchant, person, description, date or amount" class="" style="border:1px solid var(--line); background:var(--surface); border-radius:var(--r-sm); padding:7px 10px; min-height:36px">
+        </div>
+        <label class="check"><input type="checkbox" id="spend-only" checked> Leave transfers, wallet loads and card bills out of spending charts</label>
+      </section>
+
+      <section class="panel" aria-labelledby="bands-h" style="display:grid; gap:14px">
+        <div class="spread">
+          <div>
+            <h2 id="bands-h">Transactions by amount</h2>
+            <div class="small muted" id="bands-note"></div>
+          </div>
+          <div id="sel-chip-slot"></div>
+        </div>
+        <div class="bands">
+          <div class="chart-box"><canvas id="band-chart" aria-label="Number of transactions per amount band. Click a bar to filter."></canvas></div>
+          <div class="tbl-wrap">
+            <table class="band-tbl" id="band-tbl">
+              <thead><tr><th>Amount category</th><th class="r">Count</th><th class="r">Total credits</th><th class="r">Total debits</th></tr></thead>
+              <tbody></tbody><tfoot></tfoot>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="tx-h" style="display:grid; gap:12px">
+        <div class="spread">
+          <h2 id="tx-h">Transactions</h2>
+          <div class="row">
+            <label class="check small"><input type="checkbox" id="issues-only"> Only rows with warnings</label>
+            <button class="btn sm" id="exp-csv">Export CSV</button>
+            <button class="btn sm" id="exp-xlsx">Export Excel</button>
+          </div>
+        </div>
+        <div class="totals" id="tx-totals"></div>
+        <div class="tbl-wrap tbl-scroll">
+          <table class="tx" id="tx-tbl">
+            <thead><tr>
+              <th><button data-sort="date">Date <span></span></button></th>
+              <th><button data-sort="name">Readable name <span></span></button></th>
+              <th>Original description</th>
+              <th>Type</th>
+              <th class="r"><button data-sort="cr">Credit (₹) <span></span></button></th>
+              <th class="r"><button data-sort="dr">Debit (₹) <span></span></button></th>
+              <th class="r"><button data-sort="amt">Amount (₹) <span></span></button></th>
+              <th class="r"><button data-sort="bal">Balance (₹) <span></span></button></th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <div class="spread">
+          <div class="pager" id="pager"></div>
+          <div class="field" style="grid-auto-flow:column; align-items:center; gap:8px">
+            <label for="page-size">Rows per page</label>
+            <select id="page-size"><option>25</option><option selected>50</option><option>100</option><option value="0">All</option></select>
+          </div>
+        </div>
+      </section>
+
+      <section class="grid2" aria-label="More charts">
+        <div class="panel" style="display:grid; gap:10px">
+          <div class="spread"><h3 id="trend-h">Spending trend</h3>
+            <div class="seg" role="group" aria-label="Trend period" id="trend-period"><button data-v="day" aria-pressed="true">Daily</button><button data-v="week" aria-pressed="false">Weekly</button></div></div>
+          <div class="chart-box short"><canvas id="trend-chart"></canvas></div>
+        </div>
+        <div class="panel" style="display:grid; gap:10px">
+          <h3>Credits vs debits by week</h3>
+          <div class="chart-box short"><canvas id="cvd-chart"></canvas></div>
+        </div>
+        <div class="panel" style="display:grid; gap:10px">
+          <div class="spread"><h3>Top names by debit amount</h3><span class="tiny muted">Click a bar to search for it</span></div>
+          <div class="chart-box" style="height:300px"><canvas id="top-chart"></canvas></div>
+        </div>
+        <div class="panel" style="display:grid; gap:10px">
+          <h3>Largest debits</h3>
+          <div class="tbl-wrap"><table class="list-tbl" id="largest"><tbody></tbody></table></div>
+        </div>
+        <div class="panel" style="display:grid; gap:10px; grid-column:1/-1">
+          <div class="spread"><h3>By transaction type</h3><span class="tiny muted">Click a row to filter. Change a type from the Transactions table.</span></div>
+          <div class="tbl-wrap"><table class="band-tbl" id="type-tbl">
+            <thead><tr><th>Type</th><th class="r">Count</th><th class="r">Credits</th><th class="r">Debits</th><th class="hide-sm">Counts as spending</th></tr></thead>
+            <tbody></tbody></table></div>
+        </div>
+      </section>
+    </div>
+  </section>
+
+  <details class="panel settings" id="settings">
+    <summary>Classification settings</summary>
+    <div style="display:grid; gap:16px">
+      <div class="field">
+        <label for="self-kw">Your own accounts and names (comma-separated). Any description containing one of these counts as a transfer between your accounts.</label>
+        <input id="self-kw" placeholder="e.g. SAMEER MALIK, ICICI XX4321, KOTAK SAVINGS">
+      </div>
+      <div>
+        <div class="spread"><h3>Saved rules</h3><span class="tiny muted" id="rules-count"></span></div>
+        <p class="small muted" style="margin:4px 0 8px">Rules are created when you change a type and choose “Apply to all”. They are kept in this browser and applied to future statements.</p>
+        <div class="rules-list" id="rules-list"></div>
+      </div>
+      <div class="row">
+        <button class="btn sm" id="rules-export">Export rules (.json)</button>
+        <span class="btn sm file-pick"><span>Import rules</span><input type="file" id="rules-import" accept=".json,application/json"></span>
+        <button class="btn sm" id="rules-clear">Clear all rules</button>
+        <span class="small" id="rules-msg" role="status"></span>
+      </div>
+    </div>
+  </details>
+
+  <details class="panel settings help">
+    <summary>How to save, reopen and use this every month</summary>
+    <div class="small">
+      <ol>
+        <li>Keep the file <code>bank-explorer.html</code> somewhere permanent, for example a <em>Finance</em> folder. It is the whole application: no install, login, database or API key.</li>
+        <li>Each month, double-click it to open it in Chrome, Edge, Firefox or Safari. On a phone, open it from your Files app or Google Drive and choose a browser.</li>
+        <li>Click <b>Choose file</b>, pick the new statement or tracker, then click <b>Upload &amp; Process File</b>. The previous month's data is replaced, never mixed.</li>
+        <li>If the workbook has several sheets, the transaction sheet is picked automatically. Use the Worksheet menu to switch.</li>
+        <li>Password-protected PDF statements ask for the password before processing.</li>
+      </ol>
+      <p><b>Offline use.</b> The downloaded file contains its chart, Excel and PDF libraries, so it works without internet. Only the fonts need a connection; without one, the page falls back to your system fonts.</p>
+      <p><b>What stays in the browser.</b> Your type corrections, saved rules and own-account names are stored in this browser only. Opening the file in a different browser or from a different folder starts with no rules, so use <b>Export rules</b> and <b>Import rules</b> to carry them over.</p>
+      <p><b>PDF statements.</b> Text is read from the PDF and rebuilt into rows. Bank layouts differ, so always check the balance-chain message after loading a PDF. Scanned (image-only) PDFs cannot be read; download the Excel or CSV version from net banking instead.</p>
+    </div>
+  </details>
+</div>
+<div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
+<!--LIBS-->
+<script>
+/*APP*/
+</script>

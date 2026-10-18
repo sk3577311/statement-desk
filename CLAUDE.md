@@ -1,0 +1,25 @@
+# Statement Desk — notes for Claude
+
+Multi-tenant SaaS for monthly bank-statement review (accounting firms + individuals). Node 22 + Express + SQLite (better-sqlite3), vanilla JS front end, no framework build.
+
+## Commands
+- `npm install && npm run build` — build copies libraries/fonts into `web/` and writes `dist/bank-explorer.html`. Re-run after editing anything in `explorer-src/`.
+- `npm run dev` — http://localhost:3000 (emails print to the terminal; payments are simulated).
+- `npm run test:api` — security/API tests (node:test). Must stay green.
+- `npm run test:e2e` — browser journey (Python Playwright). Needs `pip install playwright && python -m playwright install chromium`.
+- `npm run test:explorer` — offline explorer regression (52 checks). Regenerate fixtures with `python3 tests/explorer/gen_tests.py`.
+
+## Non-negotiable rules
+1. **Statement data never reaches the server.** No transaction lines, amounts, balances, descriptions or reference numbers in any request, log or table. Only merchant-name rules, own-account keywords, counts and file types. `PUT /rules` rejects per-entry overrides; `tests/e2e.py` scans the DB file for statement text. Keep both.
+2. **Every workspace query is tenant-scoped.** Load via `loadWorkspace` + `bookFor`; return 404 (not 403) for other tenants' IDs. Add a cross-tenant test for every new route.
+3. **Permissions live in `PERMS` (`server/support.js`).** Check with `need()` on the route; enforce plan limits on the server, never only in the UI.
+4. **Every state-changing route** goes through the CSRF/origin middleware, validates input with zod, and writes an `audit()` entry.
+5. **No inline scripts** (CSP is `script-src 'self'`). User text is rendered with `textContent` via `h()` in `web/app.js`; never `innerHTML` with user data.
+6. **No third-party requests** except Razorpay Checkout. Fonts and libraries are self-hosted.
+
+## Map
+- `server/config.js` env; production refuses to start without https `APP_URL`, `APP_ENCRYPTION_KEY`, `SMTP_URL`.
+- `server/security.js` headers, sessions, CSRF, rate limits. `server/crypto.js` scrypt, AES-GCM, TOTP.
+- `server/routes/` auth, me (account/MFA/sessions/data rights), workspace (members, invites, books, months, rules, audit), billing (Razorpay), ops (operator console).
+- `explorer-src/app.js` statement parser + dashboard (shared by hosted page and offline file); `explorer-src/host.js` connects it to the API.
+- Plans and prices: `PLANS` in `server/support.js` (prices are placeholders).

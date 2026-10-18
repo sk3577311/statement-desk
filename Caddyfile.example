@@ -1,0 +1,5 @@
+# Automatic HTTPS in front of the app on a VPS. Replace the domain.
+app.example.in {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3000
+}
