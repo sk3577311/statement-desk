@@ -58,11 +58,17 @@ jobs:
             grep -E "^[a-z@][^ ]*  " audit.txt | while read -r line; do echo "::error title=npm audit::$line"; done
             cat audit.txt; exit 1
           fi
-      - name: Secret scan (gitleaks)
+      - name: Secret scan (gitleaks, pinned binary, checksum-verified)
         if: success() || failure()   # run every scan even if an earlier one failed
-        uses: gitleaks/gitleaks-action@v2
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=8.28.0
+          curl -sSL -o gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${V}/gitleaks_${V}_linux_x64.tar.gz"
+          echo "a65b5253807a68ac0cafa4414031fd740aeb55f54fb7e55f386acb52e6a840eb  gl.tgz" | sha256sum -c -   # pinned hash for v8.28.0
+          tar xzf gl.tgz gitleaks
+          if ! ./gitleaks git --redact --no-banner --report-format json --report-path leaks.json .; then
+            node -e 'for (const f of require("./leaks.json")) console.log(`::error file=${f.File},line=${f.StartLine},title=gitleaks ${f.RuleID}::Possible secret committed in ${f.Commit.slice(0,7)}`)'
+            exit 1
+          fi
       - name: Static analysis (Semgrep community rules)
         if: success() || failure()
         run: |

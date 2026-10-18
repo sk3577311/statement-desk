@@ -33,15 +33,18 @@ async function dummyVerify(pw) { if (!dummyHash) dummyHash = await hashPassword(
 /* AES-256-GCM for secrets at rest */
 function encrypt(plain) {
   const iv = crypto.randomBytes(12);
-  const c = crypto.createCipheriv('aes-256-gcm', encKey, iv);
+  const c = crypto.createCipheriv('aes-256-gcm', encKey, iv, { authTagLength: 16 });
   const ct = Buffer.concat([c.update(plain, 'utf8'), c.final()]);
   return ['v1', iv.toString('base64'), c.getAuthTag().toString('base64'), ct.toString('base64')].join('.');
 }
 function decrypt(blob) {
   const [v, iv, tag, ct] = String(blob).split('.');
   if (v !== 'v1') throw new Error('Unknown ciphertext version');
-  const d = crypto.createDecipheriv('aes-256-gcm', encKey, Buffer.from(iv, 'base64'));
-  d.setAuthTag(Buffer.from(tag, 'base64'));
+  const tagBuf = Buffer.from(tag, 'base64');
+  if (tagBuf.length !== 16) throw new Error('Invalid authentication tag');
+  // Pin the tag length so a truncated tag can never be accepted.
+  const d = crypto.createDecipheriv('aes-256-gcm', encKey, Buffer.from(iv, 'base64'), { authTagLength: 16 });
+  d.setAuthTag(tagBuf);
   return Buffer.concat([d.update(Buffer.from(ct, 'base64')), d.final()]).toString('utf8');
 }
 

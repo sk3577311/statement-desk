@@ -45,6 +45,7 @@ module.exports = function opsRoutes(db, auth) {
 
   r.post('/users/:id/disable', async (req, res) => {
     const { disabled } = auth.parse(z.object({ disabled: z.boolean() }), req.body);
+    // nosemgrep: ajinabraham.njsscan.generic.logic_bypass.node_logic_bypass -- guard only; access is already limited to operators with two-step sign-in
     if (req.params.id === req.user.id) throw httpError(400, 'You cannot disable yourself.', 'invalid');
     const n = (await db.prepare('UPDATE users SET disabled_at = ? WHERE id = ?').run(disabled ? Date.now() : null, req.params.id)).changes;
     if (!n) throw httpError(404, 'User not found.', 'not_found');
