@@ -1,0 +1,176 @@
+{
+ "tracker": {
+  "count": 127,
+  "total_cr": 18959221,
+  "total_dr": 37814983,
+  "opening": 4523075,
+  "closing": -14332687,
+  "bands": [
+   {
+    "count": 31,
+    "cr": 0,
+    "dr": 194836
+   },
+   {
+    "count": 36,
+    "cr": 0,
+    "dr": 1907299
+   },
+   {
+    "count": 54,
+    "cr": 459221,
+    "dr": 12977799
+   },
+   {
+    "count": 3,
+    "cr": 0,
+    "dr": 10235049
+   },
+   {
+    "count": 3,
+    "cr": 18500000,
+    "dr": 12500000
+   }
+  ],
+  "debit_band_counts": [
+   31,
+   36,
+   51,
+   3,
+   2
+  ],
+  "debit_count": 123,
+  "credit_count": 4
+ },
+ "other": {
+  "count": 71,
+  "total_cr": 18959221,
+  "total_dr": 31126693,
+  "opening": 25010000,
+  "closing": 12842528,
+  "bands": [
+   {
+    "count": 22,
+    "cr": 0,
+    "dr": 126146
+   },
+   {
+    "count": 15,
+    "cr": 0,
+    "dr": 900099
+   },
+   {
+    "count": 28,
+    "cr": 459221,
+    "dr": 7365399
+   },
+   {
+    "count": 3,
+    "cr": 0,
+    "dr": 10235049
+   },
+   {
+    "count": 3,
+    "cr": 18500000,
+    "dr": 12500000
+   }
+  ],
+  "debit_band_counts": [
+   22,
+   15,
+   25,
+   3,
+   2
+  ],
+  "debit_count": 67,
+  "credit_count": 4
+ },
+ "pdf": {
+  "count": 67,
+  "total_cr": 18959221,
+  "total_dr": 30038182,
+  "opening": 20000000,
+  "closing": 8921039,
+  "bands": [
+   {
+    "count": 18,
+    "cr": 0,
+    "dr": 108035
+   },
+   {
+    "count": 17,
+    "cr": 0,
+    "dr": 998899
+   },
+   {
+    "count": 26,
+    "cr": 459221,
+    "dr": 6196199
+   },
+   {
+    "count": 3,
+    "cr": 0,
+    "dr": 10235049
+   },
+   {
+    "count": 3,
+    "cr": 18500000,
+    "dr": 12500000
+   }
+  ],
+  "debit_band_counts": [
+   18,
+   17,
+   23,
+   3,
+   2
+  ],
+  "debit_count": 63,
+  "credit_count": 4
+ },
+ "missing": {
+  "count": 126,
+  "total_cr": 18959221,
+  "total_dr": 37810262,
+  "opening": 4523075,
+  "closing": -14332687,
+  "bands": [
+   {
+    "count": 30,
+    "cr": 0,
+    "dr": 190115
+   },
+   {
+    "count": 36,
+    "cr": 0,
+    "dr": 1907299
+   },
+   {
+    "count": 54,
+    "cr": 459221,
+    "dr": 12977799
+   },
+   {
+    "count": 3,
+    "cr": 0,
+    "dr": 10235049
+   },
+   {
+    "count": 3,
+    "cr": 18500000,
+    "dr": 12500000
+   }
+  ],
+  "debit_band_counts": [
+   30,
+   36,
+   51,
+   3,
+   2
+  ],
+  "debit_count": 122,
+  "credit_count": 4,
+  "removed_cr": 0,
+  "removed_dr": 4721
+ }
+}
