@@ -22,7 +22,7 @@ Multi-tenant SaaS for monthly bank-statement review (accounting firms + individu
 8. **Keep CI green.** Render deploys only when the `test` and `security` jobs pass (`render.yaml` → `autoDeployTrigger: checksPass`).
 
 ## Map
-- `server/config.js` env; production refuses to start without https `APP_URL`, `DATABASE_URL`, `APP_ENCRYPTION_KEY`, and `BREVO_API_KEY` or `SMTP_URL`.
+- `server/config.js` env; production refuses to start without https `APP_URL`, `DATABASE_URL`, `APP_ENCRYPTION_KEY`, and `RESEND_API_KEY`, `BREVO_API_KEY` or `SMTP_URL`.
 - `server/db.js` pool, `?`→`$n` placeholder conversion, transactions, versioned migrations.
 - `server/security.js` headers, sessions, CSRF, rate limits. `server/crypto.js` scrypt, AES-GCM, TOTP.
 - `server/routes/` auth, me (account/MFA/sessions/data rights), workspace (members, invites, books, months, rules, audit), billing (Razorpay), ops (operator console).

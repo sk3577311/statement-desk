@@ -20,7 +20,7 @@ if (!encKey) {
 if (encKey.length !== 32) throw new Error('APP_ENCRYPTION_KEY must decode to exactly 32 bytes');
 
 const APP_URL = (env.APP_URL || 'http://localhost:3000').replace(/\/$/, '');
-if (isProd && !env.SMTP_URL && !env.BREVO_API_KEY) throw new Error('Missing email settings: set BREVO_API_KEY (or SMTP_URL). Production needs real email for verification and password resets');
+if (isProd && !env.SMTP_URL && !env.BREVO_API_KEY && !env.RESEND_API_KEY) throw new Error('Missing email settings: set RESEND_API_KEY, BREVO_API_KEY or SMTP_URL. Production needs real email for verification and password resets');
 if (isProd && !env.DATABASE_URL) throw new Error('Missing DATABASE_URL');
 if (isProd && !APP_URL.startsWith('https://')) throw new Error('APP_URL must be https in production');
 
@@ -42,6 +42,7 @@ module.exports = {
   IP_LIMIT_SCALE: Number(env.IP_LIMIT_SCALE || 1),
   SMTP_URL: env.SMTP_URL || '',
   BREVO_API_KEY: env.BREVO_API_KEY || '',
+  RESEND_API_KEY: env.RESEND_API_KEY || '',
   MAIL_FROM: env.MAIL_FROM || 'Statement Desk <no-reply@localhost>',
   RAZORPAY: {
     keyId: env.RAZORPAY_KEY_ID || '',

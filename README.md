@@ -66,13 +66,13 @@ npm run test:e2e       # 26 browser checks (Python Playwright + Chromium)
 
 ## Deploy
 
-**Free launch:** follow [DEPLOY.md](DEPLOY.md) (Render + Neon Postgres + Brevo + GitHub Actions backups and security scans, ₹0).
+**Free launch:** follow [DEPLOY.md](DEPLOY.md) (Render + Neon Postgres + Resend + GitHub Actions backups and security scans, ₹0).
 
 General notes: the app is one Node process on Postgres. Rate limits are kept in memory, so run a single instance (a second one would need a shared store such as Redis for rate limits).
 
 1. **Server.** Render (see DEPLOY.md), or a VPS with Caddy in front for HTTPS (`Caddyfile.example`). The `Dockerfile` builds a production image.
-2. **Environment.** Copy `.env.example`. Production refuses to start without an https `APP_URL`, `DATABASE_URL`, `APP_ENCRYPTION_KEY`, and `BREVO_API_KEY` or `SMTP_URL`. **Back up `APP_ENCRYPTION_KEY`**: losing it breaks every user's two-step sign-in.
-3. **Email.** Brevo API (works where SMTP is blocked) or any SMTP provider. Set up SPF, DKIM and DMARC on your domain, or confirmation emails will land in spam.
+2. **Environment.** Copy `.env.example`. Production refuses to start without an https `APP_URL`, `DATABASE_URL`, `APP_ENCRYPTION_KEY`, and `RESEND_API_KEY`, `BREVO_API_KEY` or `SMTP_URL`. **Back up `APP_ENCRYPTION_KEY`**: losing it breaks every user's two-step sign-in.
+3. **Email.** Resend or Brevo HTTP API (works where SMTP is blocked) or any SMTP provider. Set up SPF, DKIM and DMARC on your domain, or confirmation emails will land in spam.
 4. **Backups.** `.github/workflows/backup.yml` takes a nightly encrypted `pg_dump` once two secrets are set (see DEPLOY.md). Test a restore before launch.
 5. **Razorpay.**
    - Complete account activation.
