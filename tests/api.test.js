@@ -11,19 +11,20 @@ const path = require('node:path');
 const PORT = 3900 + Math.floor(Math.random() * 90);
 const BASE = `http://127.0.0.1:${PORT}`;
 const WEBHOOK_SECRET = 'whsec_test_123';
-let proc, dbDir;
+let proc, dbUrl;
+const testDb = require('./pg-test-db');
 
 before(async () => {
-  dbDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sd-'));
+  dbUrl = await testDb.create();
   proc = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], {
-    env: { ...process.env, NODE_ENV: 'test', PORT: String(PORT), APP_URL: BASE, DB_PATH: path.join(dbDir, 'test.db'), SCRYPT_N: '16384', RAZORPAY_WEBHOOK_SECRET: WEBHOOK_SECRET, OPERATOR_EMAILS: 'ops@example.com', IP_LIMIT_SCALE: '50' },
+    env: { ...process.env, NODE_ENV: 'test', PORT: String(PORT), APP_URL: BASE, DATABASE_URL: dbUrl, SCRYPT_N: '16384', RAZORPAY_WEBHOOK_SECRET: WEBHOOK_SECRET, OPERATOR_EMAILS: 'ops@example.com', IP_LIMIT_SCALE: '50' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   proc.stderr.on('data', d => process.stderr.write(d));
-  for (let i = 0; i < 50; i++) { try { if ((await fetch(BASE + '/healthz')).ok) return; } catch {} await new Promise(r => setTimeout(r, 100)); }
+  for (let i = 0; i < 100; i++) { try { if ((await fetch(BASE + '/healthz')).ok) return; } catch {} await new Promise(r => setTimeout(r, 100)); }
   throw new Error('server did not start');
 });
-after(() => { proc.kill(); fs.rmSync(dbDir, { recursive: true, force: true }); });
+after(async () => { proc.kill(); await new Promise(r => setTimeout(r, 300)); await testDb.drop(dbUrl); });
 
 /* ---------- helpers ---------- */
 class Client {

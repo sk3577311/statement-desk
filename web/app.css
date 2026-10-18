@@ -87,7 +87,7 @@ button,input,select,textarea{font:inherit; color:inherit}
 .rail-foot{margin-top:auto; display:grid; gap:4px; font-size:.8rem; color:var(--rail-ink-2)}
 .rail-foot a,.rail-foot button{color:var(--rail-ink-2); background:none; border:0; padding:4px 0; text-align:left; cursor:pointer; text-decoration:none}
 .rail-foot a:hover,.rail-foot button:hover{color:var(--rail-ink)}
-.main{padding-block:24px 48px; padding-left:max(24px, env(safe-area-inset-left,0px)); padding-right:max(24px, env(safe-area-inset-right,0px)); min-width:0; max-width:1180px; width:100%}
+.main{padding-block:24px 48px; padding-left:max(24px, env(safe-area-inset-left,0px)); padding-right:max(24px, env(safe-area-inset-right,0px)); min-width:0; max-width:1180px; width:100%; margin-inline:auto}
 .page-head{display:flex; justify-content:space-between; align-items:flex-end; gap:12px; flex-wrap:wrap; margin-bottom:18px}
 @media (max-width:860px){
   .shell{grid-template-columns:1fr}
@@ -137,7 +137,7 @@ tbody tr:last-child td{border-bottom:0}
 /* misc */
 .codes{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; font-family:var(--f-mono); background:var(--surface-2); padding:12px; border-radius:var(--r-sm)}
 .qr{width:180px; height:180px; background:#fff; padding:6px; border-radius:6px}
-.kv{display:grid; grid-template-columns:auto 1fr; gap:6px 16px; font-size:.88rem}
+.kv{display:grid; grid-template-columns:auto 1fr; gap:6px 16px; font-size:.88rem; margin:0}
 .kv dt{color:var(--ink-3)} .kv dd{margin:0; overflow-wrap:anywhere}
 .toast{position:fixed; left:50%; transform:translateX(-50%); bottom:calc(18px + env(safe-area-inset-bottom,0px)); background:var(--ink); color:var(--bg); padding:10px 16px; border-radius:var(--r-sm); z-index:50; max-width:calc(100vw - 32px); font-size:.9rem; box-shadow:0 8px 24px rgba(0,0,0,.25)}
 .toast.bad{background:var(--debit); color:#fff}
@@ -156,3 +156,4 @@ tbody tr:last-child td{border-bottom:0}
   .board td:nth-child(4){display:none}
   .board td[colspan]{grid-column:1/-1}
 }
+.stack > .page-head{margin-bottom:0}

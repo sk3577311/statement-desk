@@ -1,0 +1,27 @@
+# SheetJS publishes fixed versions only on its own CDN, not npm. Run this to update and push a branch;
+# then open a pull request from it so CI tests the new version before merging.
+name: Update SheetJS
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: SheetJS version from https://docs.sheetjs.com
+        default: '0.20.3'
+permissions:
+  contents: write
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install "xlsx@https://cdn.sheetjs.com/xlsx-${{ inputs.version }}/xlsx-${{ inputs.version }}.tgz"
+      - run: node -e "console.log('xlsx', require('xlsx/package.json').version)"
+      - run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "deps/sheetjs-${{ inputs.version }}"
+          git commit -am "Update SheetJS to ${{ inputs.version }} from the official SheetJS CDN"
+          git push -u origin "deps/sheetjs-${{ inputs.version }}"

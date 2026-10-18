@@ -1,0 +1,39 @@
+# Nightly encrypted database backup, stored as a private workflow artifact for 30 days (free).
+# Needs two repository secrets: BACKUP_DATABASE_URL (Neon direct, non-pooled connection string)
+# and BACKUP_PASSPHRASE (long random string kept in your password manager; without it backups cannot be read).
+# Restore: download the artifact, then
+#   gpg --batch --passphrase "$BACKUP_PASSPHRASE" -d backup.sql.gz.gpg | gunzip | psql "$DATABASE_URL"
+name: Backup
+on:
+  schedule:
+    - cron: '30 20 * * *'   # 02:00 IST
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check secrets are set
+        env:
+          URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          if [ -z "$URL" ] || [ -z "$PASS" ]; then echo "::warning::Backups are not configured: add BACKUP_DATABASE_URL and BACKUP_PASSPHRASE secrets."; echo "SKIP=1" >> "$GITHUB_ENV"; fi
+      - name: Dump, compress, encrypt
+        if: env.SKIP != '1'
+        env:
+          URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          PASS: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          set -o pipefail
+          docker run --rm -e URL postgres:17 sh -c 'pg_dump --no-owner --no-privileges "$URL"' | gzip -9 \
+            | gpg --batch --yes --symmetric --cipher-algo AES256 --passphrase "$PASS" -o backup.sql.gz.gpg
+          ls -l backup.sql.gz.gpg
+      - if: env.SKIP != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: db-backup-${{ github.run_id }}
+          path: backup.sql.gz.gpg
+          retention-days: 30

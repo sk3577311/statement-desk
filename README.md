@@ -13,11 +13,20 @@ Monthly bank-statement review as a product, for two kinds of customer on one dat
 
 ## Run it locally
 
+You need Node 22 and a Postgres database. The quickest local one is Docker:
+
+```bash
+docker run -d --name sd-pg -p 5432:5432 -e POSTGRES_HOST_AUTH_METHOD=trust postgres:16
+docker exec sd-pg createdb -U postgres statement_desk
+```
+
 ```bash
 npm install
 npm run build          # copies libraries and fonts into web/, builds dist/bank-explorer.html
-npm run dev            # http://localhost:3000
+npm run dev            # http://localhost:3000 (uses postgres://postgres@127.0.0.1:5432/statement_desk unless DATABASE_URL is set)
 ```
+
+Tables are created automatically on start (versioned migrations in `server/db.js`).
 
 In development, emails such as confirmation links and invites are printed in the terminal, and payments run in **test mode**: the Upgrade button simulates a successful payment.
 
@@ -33,7 +42,7 @@ This creates "Demo · Rao & Associates" (Firm plan, 8 invented clients across al
 ## Tests
 
 ```bash
-npm run test:api       # 17 security/API tests (node:test)
+npm run test:api       # 18 security/API + demo-seed tests (node:test; needs Postgres, see TEST_DATABASE_ADMIN_URL)
 npm run test:e2e       # 26 browser checks (Python Playwright + Chromium)
 ```
 
@@ -57,12 +66,14 @@ npm run test:e2e       # 26 browser checks (Python Playwright + Chromium)
 
 ## Deploy
 
-The app is a single Node process with SQLite, so run **one instance** with a persistent disk. Rate limits are in memory, so a second instance would need Redis and Postgres first.
+**Free launch:** follow [DEPLOY.md](DEPLOY.md) (Render + Neon Postgres + Brevo + GitHub Actions backups and security scans, ₹0).
 
-1. **Server.** A small VPS in an Indian region, or any host with a persistent volume (Render/Railway/Fly). Put Caddy in front for HTTPS (`Caddyfile.example`), or use the platform's TLS. The `Dockerfile` builds a production image; mount `/data`.
-2. **Environment.** Copy `.env.example`. Production refuses to start without `APP_URL` on https, `APP_ENCRYPTION_KEY` and `SMTP_URL`. **Back up `APP_ENCRYPTION_KEY`**: losing it breaks every user's two-step sign-in.
-3. **Email.** Amazon SES (ap-south-1) or similar. Set up SPF, DKIM and DMARC on your domain, or confirmation emails will land in spam.
-4. **Backups.** Stream the SQLite file to S3 with Litestream, or snapshot `/data` nightly. Test a restore before launch.
+General notes: the app is one Node process on Postgres. Rate limits are kept in memory, so run a single instance (a second one would need a shared store such as Redis for rate limits).
+
+1. **Server.** Render (see DEPLOY.md), or a VPS with Caddy in front for HTTPS (`Caddyfile.example`). The `Dockerfile` builds a production image.
+2. **Environment.** Copy `.env.example`. Production refuses to start without an https `APP_URL`, `DATABASE_URL`, `APP_ENCRYPTION_KEY`, and `BREVO_API_KEY` or `SMTP_URL`. **Back up `APP_ENCRYPTION_KEY`**: losing it breaks every user's two-step sign-in.
+3. **Email.** Brevo API (works where SMTP is blocked) or any SMTP provider. Set up SPF, DKIM and DMARC on your domain, or confirmation emails will land in spam.
+4. **Backups.** `.github/workflows/backup.yml` takes a nightly encrypted `pg_dump` once two secrets are set (see DEPLOY.md). Test a restore before launch.
 5. **Razorpay.**
    - Complete account activation.
    - In the Dashboard, create two monthly plans (Pro, Firm) and put their IDs in `RAZORPAY_PLAN_PRO` and `RAZORPAY_PLAN_FIRM`.
@@ -87,14 +98,14 @@ The app is a single Node process with SQLite, so run **one instance** with a per
   - GST invoices
   - onboarding or lifecycle emails
   - a marketing site
-  - multi-instance scaling
+  - multi-instance scaling (needs a shared rate-limit store)
   - an independent security review (get one before you have paying firms)
 - **PDF parsing.** It has been tested on one synthetic layout only. Collect real (redacted) statements from your first customers and fix layouts one bank at a time. The balance-chain check tells the user when parsing went wrong.
 
 ## Layout
 
 ```
-server/            Express app: config, db schema, auth/crypto, security middleware, routes/
+server/            Express app: config, Postgres layer + migrations (db.js), auth/crypto, security middleware, routes/
 web/               App shell (index.html, app.js, app.css); build output goes to vendor/, explorer/
 explorer-src/      Statement explorer source (shared by the hosted page and the offline file)
 scripts/           build-web.js

@@ -1,0 +1,39 @@
+# Render Blueprint: one free web service. The database is external (Neon, free) because free Render
+# services have no persistent disk and free Render Postgres is deleted after 30 days.
+services:
+  - type: web
+    name: statement-desk
+    runtime: node
+    plan: free
+    region: singapore            # closest Render region to India; create the Neon database in Singapore too
+    buildCommand: npm ci && npm run build
+    startCommand: node server/index.js
+    healthCheckPath: /livez      # does not touch the database, so the free database can sleep
+    autoDeployTrigger: checksPass   # deploy only when GitHub CI (tests + security scans) passes
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY
+        value: "1"
+      - key: APP_ENCRYPTION_KEY
+        generateValue: true      # 256-bit random; copy it into your password manager after the first deploy
+      - key: APP_URL             # e.g. https://statement-desk.onrender.com (must match exactly)
+        sync: false
+      - key: DATABASE_URL        # Neon "pooled" connection string
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM           # e.g. Statement Desk <no-reply@yourdomain.in>, a sender verified in Brevo
+        sync: false
+      - key: OPERATOR_EMAILS
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: RAZORPAY_PLAN_PRO
+        sync: false
+      - key: RAZORPAY_PLAN_FIRM
+        sync: false

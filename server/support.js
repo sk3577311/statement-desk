@@ -16,10 +16,10 @@ function effectivePlan(ws) {
   if (ws.sub_status === 'cancelled' && ws.current_period_end && ws.current_period_end * 1000 > Date.now()) return PLANS[ws.plan] || PLANS.free;
   return PLANS.free;
 }
-function usage(db, wsId) {
-  const books = db.prepare('SELECT COUNT(*) n FROM books WHERE workspace_id = ? AND archived_at IS NULL').get(wsId).n;
-  const members = db.prepare('SELECT COUNT(*) n FROM memberships WHERE workspace_id = ?').get(wsId).n;
-  const invites = db.prepare('SELECT COUNT(*) n FROM invites WHERE workspace_id = ? AND accepted_at IS NULL AND expires_at > ?').get(wsId, Date.now()).n;
+async function usage(db, wsId) {
+  const books = (await db.prepare('SELECT COUNT(*) n FROM books WHERE workspace_id = ? AND archived_at IS NULL').get(wsId)).n;
+  const members = (await db.prepare('SELECT COUNT(*) n FROM memberships WHERE workspace_id = ?').get(wsId)).n;
+  const invites = (await db.prepare('SELECT COUNT(*) n FROM invites WHERE workspace_id = ? AND accepted_at IS NULL AND expires_at > ?').get(wsId, Date.now())).n;
   return { books, seats: members + invites, members, pendingInvites: invites };
 }
 
@@ -46,8 +46,9 @@ const can = (role, perm) => ROLE_RANK[role] >= ROLE_RANK[PERMS[perm]];
 
 // Loads the workspace and the caller's membership, or 404 (not 403) so workspace ids cannot be probed.
 function loadWorkspace(db) {
-  return (req, res, next) => {
-    const m = db.prepare(`SELECT w.*, m.role FROM workspaces w JOIN memberships m ON m.workspace_id = w.id WHERE w.id = ? AND m.user_id = ?`).get(req.params.wid, req.user.id);
+  return async (req, res, next) => {
+    let m;
+    try { m = await db.prepare(`SELECT w.*, m.role FROM workspaces w JOIN memberships m ON m.workspace_id = w.id WHERE w.id = ? AND m.user_id = ?`).get(req.params.wid, req.user.id); } catch (e) { return next(e); }
     if (!m) return next(httpError(404, 'Workspace not found.', 'not_found'));
     if (m.suspended_at) return next(httpError(403, 'This workspace is suspended. Contact support.', 'suspended'));
     req.ws = m; req.role = m.role;
@@ -56,32 +57,45 @@ function loadWorkspace(db) {
 }
 const need = perm => (req, res, next) => (can(req.role, perm) ? next() : next(httpError(403, 'Your role does not allow this.', 'forbidden')));
 
-function bookFor(db, req, bookId) {
-  const b = db.prepare('SELECT * FROM books WHERE id = ? AND workspace_id = ?').get(bookId, req.ws.id);
+async function bookFor(db, req, bookId) {
+  const b = await db.prepare('SELECT * FROM books WHERE id = ? AND workspace_id = ?').get(bookId, req.ws.id);
   if (!b) throw httpError(404, 'Book not found.', 'not_found');
   if (!can(req.role, 'books.read_all')) {
-    const a = db.prepare('SELECT 1 FROM book_assignments WHERE book_id = ? AND user_id = ?').get(bookId, req.user.id);
+    const a = await db.prepare('SELECT 1 FROM book_assignments WHERE book_id = ? AND user_id = ?').get(bookId, req.user.id);
     if (!a) throw httpError(404, 'Book not found.', 'not_found');
   }
   return b;
 }
 
 /* ---------- audit ---------- */
-function audit(db, req, action, { workspaceId = req?.ws?.id ?? null, target = null, meta = null, userId = req?.user?.id ?? null } = {}) {
-  db.prepare('INSERT INTO audit_log (workspace_id, user_id, action, target, meta, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+async function audit(db, req, action, { workspaceId = req?.ws?.id ?? null, target = null, meta = null, userId = req?.user?.id ?? null } = {}) {
+  await db.prepare('INSERT INTO audit_log (workspace_id, user_id, action, target, meta, ip, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
     .run(workspaceId, userId, action, target, meta ? JSON.stringify(meta) : null, req?.ip ?? null, Date.now());
 }
 
 /* ---------- mail ---------- */
 const outbox = []; // dev/test only
 let transport = null;
+// Email transports, in order: Brevo HTTP API (works on hosts that block SMTP ports, such as Render's free tier),
+// SMTP, then (outside production only) an in-memory outbox printed to the console.
 async function sendMail(to, subject, text) {
+  if (cfg.BREVO_API_KEY) {
+    const from = cfg.MAIL_FROM.match(/^\s*(.*?)\s*<([^>]+)>\s*$/) || [null, cfg.APP_NAME, cfg.MAIL_FROM];
+    const html = '<div style="font-family:system-ui,sans-serif;font-size:15px;line-height:1.5">' +
+      text.split('\n').map(l => l.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/(https?:\/\/\S+)/g, '<a href="$1">$1</a>')).join('<br>') + '</div>';
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST', headers: { 'api-key': cfg.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
+      body: JSON.stringify({ sender: { name: from[1] || cfg.APP_NAME, email: from[2] }, to: [{ email: to }], subject, textContent: text, htmlContent: html }),
+    });
+    if (res.status !== 201) throw new Error(`Email provider refused the message (${res.status}): ${(await res.text()).slice(0, 200)}`);
+    return;
+  }
   if (cfg.SMTP_URL) {
     if (!transport) transport = require('nodemailer').createTransport(cfg.SMTP_URL);
     await transport.sendMail({ from: cfg.MAIL_FROM, to, subject, text });
     return;
   }
-  if (cfg.isProd) throw new Error('SMTP_URL is not configured');
+  if (cfg.isProd) throw new Error('No email transport configured');
   outbox.push({ to, subject, text, at: Date.now() });
   if (outbox.length > 200) outbox.shift();
   if (!cfg.isTest) console.log(`\n[mail to ${to}] ${subject}\n${text}\n`);

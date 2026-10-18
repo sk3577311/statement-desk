@@ -23,14 +23,14 @@ async function razorpay(method, path, body) {
 
 // Applies a subscription state change from Razorpay (webhook or verified checkout).
 // Webhooks can arrive out of order, so an event older than the last one applied is ignored.
-function applySubscription(db, sub, source, eventAt = Math.floor(Date.now() / 1000)) {
-  const ws = db.prepare('SELECT * FROM workspaces WHERE razorpay_sub_id = ?').get(sub.id);
+async function applySubscription(db, sub, source, eventAt = Math.floor(Date.now() / 1000)) {
+  const ws = await db.prepare('SELECT * FROM workspaces WHERE razorpay_sub_id = ?').get(sub.id);
   if (!ws) return null;
   if (ws.sub_event_at && eventAt < ws.sub_event_at) return ws.id;
   const plan = ws.pending_plan && ['authenticated', 'active'].includes(sub.status) ? ws.pending_plan : ws.plan;
-  db.prepare('UPDATE workspaces SET sub_status = ?, plan = ?, current_period_end = COALESCE(?, current_period_end), sub_event_at = ? WHERE id = ?')
+  await db.prepare('UPDATE workspaces SET sub_status = ?, plan = ?, current_period_end = COALESCE(?, current_period_end), sub_event_at = ? WHERE id = ?')
     .run(sub.status, plan, sub.current_end || null, eventAt, ws.id);
-  audit(db, null, 'billing.subscription_' + sub.status, { workspaceId: ws.id, meta: { source, plan } });
+  await audit(db, null, 'billing.subscription_' + sub.status, { workspaceId: ws.id, meta: { source, plan } });
   return ws.id;
 }
 
@@ -38,10 +38,10 @@ module.exports = function billingRoutes(db, auth) {
   const { parse } = auth;
   const ws = require('../router')();
 
-  ws.get('/billing', need('billing.read'), (req, res) => {
+  ws.get('/billing', need('billing.read'), async (req, res) => {
     const w = req.ws;
     res.json({ mode: mode(), keyId: mode() === 'razorpay' ? RZ.keyId : null, plan: effectivePlan(w), selectedPlan: w.plan, status: w.sub_status, currentPeriodEnd: w.current_period_end,
-      usage: usage(db, w.id), plans: Object.values(PLANS), canManage: req.role === 'owner' });
+      usage: await usage(db, w.id), plans: Object.values(PLANS), canManage: req.role === 'owner' });
   });
 
   ws.post('/billing/checkout', need('billing.manage'), async (req, res) => {
@@ -54,30 +54,30 @@ module.exports = function billingRoutes(db, auth) {
     if (['active', 'authenticated', 'pending'].includes(req.ws.sub_status)) throw httpError(409, 'Cancel the current subscription before switching plans.', 'has_subscription');
     if (m === 'dev') {
       const id = 'sub_dev_' + crypto.randomBytes(6).toString('hex');
-      db.prepare('UPDATE workspaces SET razorpay_sub_id = ?, pending_plan = ?, sub_status = ? WHERE id = ?').run(id, plan, 'created', req.ws.id);
-      audit(db, req, 'billing.checkout_started', { meta: { plan, mode: m } });
+      await db.prepare('UPDATE workspaces SET razorpay_sub_id = ?, pending_plan = ?, sub_status = ? WHERE id = ?').run(id, plan, 'created', req.ws.id);
+      await audit(db, req, 'billing.checkout_started', { meta: { plan, mode: m } });
       return res.json({ mode: m, subscriptionId: id });
     }
     const sub = await razorpay('POST', '/subscriptions', { plan_id: RZ.plans[plan], total_count: RZ.totalCount, customer_notify: true, notes: { workspace_id: req.ws.id, plan } });
-    db.prepare('UPDATE workspaces SET razorpay_sub_id = ?, pending_plan = ?, sub_status = ? WHERE id = ?').run(sub.id, plan, sub.status, req.ws.id);
-    audit(db, req, 'billing.checkout_started', { meta: { plan, mode: m } });
+    await db.prepare('UPDATE workspaces SET razorpay_sub_id = ?, pending_plan = ?, sub_status = ? WHERE id = ?').run(sub.id, plan, sub.status, req.ws.id);
+    await audit(db, req, 'billing.checkout_started', { meta: { plan, mode: m } });
     res.json({ mode: m, subscriptionId: sub.id, keyId: RZ.keyId, name: cfg.APP_NAME, description: `${PLANS[plan].name} plan`, prefill: { name: req.user.name, email: req.user.email } });
   });
 
   // Called by the browser after Razorpay Checkout succeeds. The signature proves the payment came from Razorpay.
-  ws.post('/billing/verify', need('billing.manage'), (req, res) => {
+  ws.post('/billing/verify', need('billing.manage'), async (req, res) => {
     const b = parse(z.object({ razorpay_payment_id: z.string().max(100), razorpay_subscription_id: z.string().max(100), razorpay_signature: z.string().max(200) }), req.body);
     if (b.razorpay_subscription_id !== req.ws.razorpay_sub_id) throw httpError(400, 'This payment is for a different subscription.', 'mismatch');
     const m = mode();
     if (m === 'razorpay') {
       const expected = hmac(RZ.keySecret, `${b.razorpay_payment_id}|${b.razorpay_subscription_id}`);
-      if (!safeEqual(expected, b.razorpay_signature)) { audit(db, req, 'billing.bad_signature'); throw httpError(400, 'Payment could not be verified.', 'bad_signature'); }
+      if (!safeEqual(expected, b.razorpay_signature)) { await audit(db, req, 'billing.bad_signature'); throw httpError(400, 'Payment could not be verified.', 'bad_signature'); }
     } else if (m === 'dev') {
       if (b.razorpay_signature !== 'dev') throw httpError(400, 'Payment could not be verified.', 'bad_signature');
     } else throw httpError(503, 'Payments are not set up yet.', 'billing_off');
-    applySubscription(db, { id: b.razorpay_subscription_id, status: 'authenticated', current_end: null }, 'checkout');
-    if (m === 'dev') db.prepare('UPDATE workspaces SET sub_status = ?, current_period_end = ? WHERE id = ?').run('active', Math.floor(Date.now() / 1000) + 30 * 86400, req.ws.id);
-    db.prepare('UPDATE workspaces SET pending_plan = NULL WHERE id = ?').run(req.ws.id);
+    await applySubscription(db, { id: b.razorpay_subscription_id, status: 'authenticated', current_end: null }, 'checkout');
+    if (m === 'dev') await db.prepare('UPDATE workspaces SET sub_status = ?, current_period_end = ? WHERE id = ?').run('active', Math.floor(Date.now() / 1000) + 30 * 86400, req.ws.id);
+    await db.prepare('UPDATE workspaces SET pending_plan = NULL WHERE id = ?').run(req.ws.id);
     res.json({ ok: true });
   });
 
@@ -87,24 +87,24 @@ module.exports = function billingRoutes(db, auth) {
     let status = 'cancelled';
     if (mode() === 'razorpay') status = (await razorpay('POST', `/subscriptions/${w.razorpay_sub_id}/cancel`, { cancel_at_cycle_end: 1 })).status || 'active';
     // With cancel_at_cycle_end Razorpay keeps the subscription active until the period ends, then sends subscription.cancelled.
-    if (mode() === 'dev') db.prepare('UPDATE workspaces SET sub_status = ? WHERE id = ?').run('cancelled', w.id);
-    audit(db, req, 'billing.cancel_requested', { meta: { status } });
+    if (mode() === 'dev') await db.prepare('UPDATE workspaces SET sub_status = ? WHERE id = ?').run('cancelled', w.id);
+    await audit(db, req, 'billing.cancel_requested', { meta: { status } });
     res.json({ ok: true, status });
   });
 
   // Razorpay webhook: needs the raw body for the signature, so it is mounted before the JSON parser.
-  function webhook(req, res) {
+  async function webhook(req, res) {
     if (!RZ.webhookSecret) return res.status(503).json({ error: 'Webhook secret not configured.' });
     const sig = req.get('x-razorpay-signature') || '';
     const raw = req.body instanceof Buffer ? req.body : Buffer.from('');
     if (!sig || !safeEqual(hmac(RZ.webhookSecret, raw), sig)) return res.status(400).json({ error: 'bad signature' });
     const eventId = req.get('x-razorpay-event-id') || crypto.createHash('sha256').update(raw).digest('hex');
-    const fresh = db.prepare('INSERT OR IGNORE INTO webhook_events (event_id, received_at) VALUES (?, ?)').run(eventId, Date.now()).changes;
+    const fresh = (await db.prepare('INSERT INTO webhook_events (event_id, received_at) VALUES (?, ?) ON CONFLICT DO NOTHING').run(eventId, Date.now())).changes;
     if (!fresh) return res.json({ ok: true, duplicate: true });
     let evt;
     try { evt = JSON.parse(raw.toString('utf8')); } catch { return res.status(400).json({ error: 'bad json' }); }
     const sub = evt?.payload?.subscription?.entity;
-    if (typeof evt.event === 'string' && evt.event.startsWith('subscription.') && sub?.id) applySubscription(db, sub, 'webhook:' + evt.event, Number(evt.created_at) || Math.floor(Date.now() / 1000));
+    if (typeof evt.event === 'string' && evt.event.startsWith('subscription.') && sub?.id) await applySubscription(db, sub, 'webhook:' + evt.event, Number(evt.created_at) || Math.floor(Date.now() / 1000));
     res.json({ ok: true });
   }
 

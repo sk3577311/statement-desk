@@ -4,8 +4,8 @@
   'use strict';
   const qs = new URLSearchParams(location.search);
   const wid = qs.get('w'), bid = qs.get('b');
-  window.BTE_PDF_URL = '/vendor/pdf.min.js';
-  window.BTE_PDF_WORKER_URL = '/vendor/pdf.worker.min.js';
+  window.BTE_PDF_URL = '/vendor/pdf.min.mjs';
+  window.BTE_PDF_WORKER_URL = '/vendor/pdf.worker.min.mjs';
   let csrf = '', version = 0, pending = null, timer = null, saving = false, indicator = null;
 
   async function api(method, url, body) {

@@ -8,7 +8,8 @@ const wr = (p, s) => { fs.mkdirSync(path.dirname(path.join(R, p)), { recursive: 
 const cp = (a, b) => { fs.mkdirSync(path.dirname(path.join(R, b)), { recursive: true }); fs.copyFileSync(path.join(R, a), path.join(R, b)); };
 
 const LIBS = { 'xlsx.full.min.js': 'node_modules/xlsx/dist/xlsx.full.min.js', 'chart.umd.js': 'node_modules/chart.js/dist/chart.umd.js',
-  'pdf.min.js': 'node_modules/pdfjs-dist/build/pdf.min.js', 'pdf.worker.min.js': 'node_modules/pdfjs-dist/build/pdf.worker.min.js' };
+  // pdf.js 6 ships ES modules only; the legacy build supports older phone browsers.
+  'pdf.min.mjs': 'node_modules/pdfjs-dist/legacy/build/pdf.min.mjs', 'pdf.worker.min.mjs': 'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs' };
 for (const [name, src] of Object.entries(LIBS)) cp(src, 'web/vendor/' + name);
 
 const FONTS = [['Sora', 600, '@fontsource/sora/files/sora-latin-600-normal.woff2'], ['Sora', 700, '@fontsource/sora/files/sora-latin-700-normal.woff2'],
@@ -37,7 +38,7 @@ cp('explorer-src/host.js', 'web/explorer/host.js');
 
 // Offline single-file explorer (free download / lead magnet): everything embedded.
 const lib = n => rd(LIBS[n]);
-const offlineLibs = `<script>${lib('xlsx.full.min.js')}</script>\n<script>${lib('chart.umd.js')}</script>\n<script type="text/plain" id="lib-pdf">${lib('pdf.min.js')}</script>\n<script type="text/plain" id="lib-pdfworker">${lib('pdf.worker.min.js')}</script>`;
+const offlineLibs = `<script>${lib('xlsx.full.min.js')}</script>\n<script>${lib('chart.umd.js')}</script>\n<script type="text/plain" id="lib-pdf">${lib('pdf.min.mjs')}</script>\n<script type="text/plain" id="lib-pdfworker">${lib('pdf.worker.min.mjs')}</script>`;
 // Function replacements: inlined code contains $$ and $' which a string replacement would treat as patterns.
 const appCode = `window.BTE_SAMPLE_CSV = ${JSON.stringify(rd('explorer-src/sample.csv'))};\n` + rd('explorer-src/app.js');
 const offline = page.replace('<!--LIBS-->', () => offlineLibs).replace('/*APP*/', () => appCode);

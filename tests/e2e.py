@@ -7,10 +7,10 @@ ROOT = os.path.join(R, '..')
 SHOTS = os.path.join(R, 'shots'); os.makedirs(SHOTS, exist_ok=True)
 s = socket.socket(); s.bind(('127.0.0.1', 0)); PORT = s.getsockname()[1]; s.close()
 BASE = f'http://127.0.0.1:{PORT}'
-TMP = tempfile.mkdtemp(); DB = os.path.join(TMP, 'e2e.db')
-env = {**os.environ, 'NODE_ENV': 'test', 'PORT': str(PORT), 'APP_URL': BASE, 'DB_PATH': DB, 'SCRYPT_N': '16384', 'IP_LIMIT_SCALE': '50', 'OPERATOR_EMAILS': 'owner@firm.example'}
+DBURL = subprocess.check_output(['node', os.path.join(R, 'pg-test-db.js'), 'create']).decode().strip()
+env = {**os.environ, 'NODE_ENV': 'test', 'PORT': str(PORT), 'APP_URL': BASE, 'DATABASE_URL': DBURL, 'SCRYPT_N': '16384', 'IP_LIMIT_SCALE': '50', 'OPERATOR_EMAILS': 'owner@firm.example'}
 srv = subprocess.Popen(['node', os.path.join(ROOT, 'server', 'index.js')], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-for _ in range(60):
+for _ in range(100):
     try: urllib.request.urlopen(BASE + '/healthz'); break
     except Exception: time.sleep(0.1)
 
@@ -105,7 +105,7 @@ try:
         check('saved rule applies to next month after reload', cats and all(c == 'transfer' for c in cats), str(cats[:3]))
 
         # Privacy: no statement content in the database
-        raw = open(DB, 'rb').read() + (open(DB + '-wal', 'rb').read() if os.path.exists(DB + '-wal') else b'')
+        raw = subprocess.check_output(['node', os.path.join(R, 'pg-test-db.js'), 'dump', DBURL])  # every row of every table
         leaks = [w for w in [b'UPI/DR', b'swiggy@ybl', b'ACME TECHNOLOGIES', b'MG ROAD', b'1,85,000', b'185000', b'Boundary'] if w in raw]
         check('server database holds no statement lines, amounts or references', not leaks, str(leaks))
         check('only the merchant name rule is stored', b'rahul kumar' in raw)
@@ -166,6 +166,7 @@ try:
         b.close()
 finally:
     srv.send_signal(signal.SIGTERM); srv.wait(5)
+    subprocess.run(['node', os.path.join(R, 'pg-test-db.js'), 'drop', DBURL])
     err = srv.stderr.read().decode()
     if err.strip(): print('server stderr:', err[-2000:])
 

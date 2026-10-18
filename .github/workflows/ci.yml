@@ -5,7 +5,17 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_ADMIN_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -29,3 +39,36 @@ jobs:
           path: |
             tests/shots/
             tests/explorer/shots/
+
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Dependency audit (production dependencies, high and critical)
+        run: |
+          if ! npm audit --omit=dev --audit-level=high > audit.txt; then
+            grep -E "^[a-z@][^ ]*  " audit.txt | while read -r line; do echo "::error title=npm audit::$line"; done
+            cat audit.txt; exit 1
+          fi
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Static analysis (Semgrep community rules)
+        run: |
+          pipx run semgrep scan --config p/javascript --config p/nodejsscan --config p/expressjs --config p/secrets \
+            --exclude node_modules --exclude web/vendor --exclude dist --exclude tests \
+            --severity ERROR --json --output semgrep.json || true
+          node -e '
+            const r = require("./semgrep.json"); const f = r.results || [];
+            for (const x of f) console.log(`::error file=${x.path},line=${x.start.line},title=${x.check_id}::${x.extra.message.replace(/\n/g, " ")}`);
+            if ((r.errors || []).length) console.log("::warning::Semgrep reported scan errors: " + JSON.stringify(r.errors).slice(0, 500));
+            process.exit(f.length ? 1 : 0);'

@@ -1,0 +1,88 @@
+# Launch for free
+
+Everything here costs ₹0. The one optional cost is your own domain name. Until you have one, the app runs at `https://<name>.onrender.com`.
+
+| Piece | Service (free plan) | Limits that matter |
+|---|---|---|
+| App server | Render web service, Singapore | Sleeps after 15 min without visitors; the first request then takes about a minute. 750 instance hours a month (enough for one always-on service). 0.1 CPU, 512 MB. No disk, which is why the database is elsewhere. Outgoing SMTP ports are blocked, which is why email uses an HTTP API |
+| Database | Neon Postgres, Singapore (`aws-ap-southeast-1`) | 1 GB storage, 100 compute-hours a month, sleeps after 5 min idle, 6-hour point-in-time restore |
+| Email | Brevo transactional API | 300 emails a day |
+| Backups | GitHub Actions (this repo) | Nightly encrypted dump, kept 30 days |
+| Security checks | GitHub Actions + Dependabot | Tests, dependency audit, secret scan, static analysis on every push. Render only deploys when they all pass |
+
+Data is stored in Singapore (no Indian region is offered on either free plan). Say so in your privacy policy.
+
+---
+
+## 1. Lock down your accounts first
+
+Turn on two-step sign-in on **GitHub, Render, Neon, Brevo** and, later, **Razorpay**. Use a personal email, not your work one, for every account and for the app's operator login.
+
+## 2. Database: Neon
+1. Sign up at neon.com. Create a project named `statement-desk`, region **Asia Pacific (Singapore)**, Postgres 17.
+2. On **Connect**, copy two connection strings:
+   - **Pooled** (host contains `-pooler`) → this is `DATABASE_URL` for the app.
+   - **Direct** (no `-pooler`) → this is `BACKUP_DATABASE_URL` for backups.
+3. The app creates its tables on first start; you run nothing by hand.
+
+## 3. Email: Brevo
+1. Sign up at brevo.com. Add and verify the sender address you will send from, under **Senders, domains & dedicated IPs**. With your own domain later, authenticate the domain (DKIM/SPF) so mail does not land in spam.
+2. Go to **SMTP & API → API keys**, create a key, and keep it for step 4.
+
+## 4. App: Render
+1. Sign up at render.com with GitHub and give it access to `statement-desk` only.
+2. Click **New → Blueprint** and pick the repo. Render reads `render.yaml` and asks for these values:
+   - `APP_URL`: `https://statement-desk.onrender.com`. If Render says the name is taken, use the URL it gives you, exactly, with no trailing slash.
+   - `DATABASE_URL`: the Neon **pooled** string
+   - `BREVO_API_KEY`: from step 3
+   - `MAIL_FROM`: `Statement Desk <the-sender-you-verified@…>`
+   - `OPERATOR_EMAILS`: your personal email
+   - Razorpay fields: leave empty for now. Payments stay switched off in production until you fill them.
+3. Click **Apply**. The first deploy waits for GitHub CI to pass.
+4. Open **Environment** for the service. Copy `APP_ENCRYPTION_KEY` (generated for you) into your password manager. If it is lost, every user's two-step sign-in stops working.
+
+## 5. Check it works
+- `https://<your-app>/livez` returns `{"ok":true}`, and `/healthz` returns `{"ok":true,"db":true}`.
+- Sign up with your operator email, confirm the email, sign in, turn on two-step sign-in, then open **Operator console**.
+- Paste your URL into Mozilla Observatory (observatory.mozilla.org) and SSL Labs (ssllabs.com/ssltest). Both are free, and both should show the strict headers and HTTPS.
+
+## 6. Backups (5 minutes, do not skip)
+In GitHub, open the repo's **Settings → Secrets and variables → Actions** and add two secrets:
+- `BACKUP_DATABASE_URL`: the Neon **direct** string
+- `BACKUP_PASSPHRASE`: a long random passphrase, saved in your password manager
+
+Then go to **Actions → Backup → Run workflow** once and check that an artifact appears. Do one test restore into a spare Neon branch before your first customer:
+```bash
+gpg --batch --passphrase "$BACKUP_PASSPHRASE" -d backup.sql.gz.gpg | gunzip | psql "$RESTORE_DATABASE_URL"
+```
+
+## 7. Optional: no cold starts
+Create a free job at cron-job.org that requests `https://<your-app>/livez` every 10 minutes. `/livez` never touches the database, so Neon still sleeps and keeps its compute hours. This uses about 744 of Render's 750 free hours, so it only works for one service.
+
+## 8. Optional: your own domain (paid, a few hundred rupees a year)
+1. Buy the domain and put its DNS on Cloudflare (free).
+2. Add it under the service's **Custom Domains** on Render, and create the DNS record Render shows.
+3. Change `APP_URL` to the new address.
+4. Authenticate the domain in Brevo.
+
+## When to start paying
+- **First paying customer:** move Render to its smallest paid plan. A one-minute cold start is not acceptable to someone paying you.
+- **Neon storage near 1 GB, or compute hours running out:** move to Neon's paid plan.
+- **More than 300 emails a day:** Brevo paid, or Amazon SES.
+
+## Taking payments (when you have pilots)
+1. Activate Razorpay; it will review your website, so publish privacy, terms and refund pages first.
+2. Create two monthly plans (Pro, Firm) and put their IDs in `RAZORPAY_PLAN_PRO` and `RAZORPAY_PLAN_FIRM`.
+3. Add a webhook to `https://<your-app>/api/billing/webhook` for `subscription.*` events, with a secret in `RAZORPAY_WEBHOOK_SECRET`.
+4. Test end to end with test-mode keys before switching to live keys.
+
+## What the free security setup covers, and what it does not
+**Covered:**
+- Every push runs the security test suite.
+- `npm audit` fails the build on high or critical issues in production dependencies.
+- gitleaks blocks committed secrets.
+- Semgrep community rules check for known-dangerous code patterns.
+- Dependabot opens update pull requests weekly.
+- Render deploys only when all of these pass.
+
+**Not covered:** a human penetration test. GitHub's own code scanning and secret scanning are paid for private repositories, which is why the open-source tools above are used instead. Before your first paying firm, run OWASP ZAP (free) against the live site, and get an independent review when revenue allows.

@@ -1,27 +1,30 @@
 'use strict';
-const fs = require('node:fs');
-const path = require('node:path');
-const Database = require('better-sqlite3');
-const { DB_PATH } = require('./config');
+const { Pool, types } = require('pg');
 
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS users (
+// BIGINT (timestamps in ms, COUNT(*)) as JS numbers. Safe: values stay far below 2^53.
+types.setTypeParser(20, v => (v === null ? null : Number(v)));
+
+/* Versioned migrations. Append new entries; never edit one that has shipped. */
+const MIGRATIONS = [
+  { id: 1, name: 'initial schema', sql: `
+CREATE EXTENSION IF NOT EXISTS citext;
+CREATE TABLE users (
   id TEXT PRIMARY KEY,
-  email TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  email CITEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   password_hash TEXT NOT NULL,
-  email_verified_at INTEGER,
+  email_verified_at BIGINT,
   mfa_secret_enc TEXT,
   mfa_pending_enc TEXT,
-  mfa_enabled_at INTEGER,
-  totp_last_counter INTEGER,
+  mfa_enabled_at BIGINT,
+  totp_last_counter BIGINT,
   failed_logins INTEGER NOT NULL DEFAULT 0,
-  locked_until INTEGER,
-  disabled_at INTEGER,
-  password_changed_at INTEGER,
-  created_at INTEGER NOT NULL
+  locked_until BIGINT,
+  disabled_at BIGINT,
+  password_changed_at BIGINT,
+  created_at BIGINT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS workspaces (
+CREATE TABLE workspaces (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('personal','firm')),
@@ -29,115 +32,159 @@ CREATE TABLE IF NOT EXISTS workspaces (
   sub_status TEXT,
   razorpay_sub_id TEXT UNIQUE,
   pending_plan TEXT,
-  current_period_end INTEGER,
-  sub_event_at INTEGER,
-  suspended_at INTEGER,
-  created_at INTEGER NOT NULL
+  current_period_end BIGINT,
+  sub_event_at BIGINT,
+  suspended_at BIGINT,
+  created_at BIGINT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS memberships (
+CREATE TABLE memberships (
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   role TEXT NOT NULL CHECK (role IN ('owner','admin','member','viewer')),
-  created_at INTEGER NOT NULL,
+  created_at BIGINT NOT NULL,
   PRIMARY KEY (workspace_id, user_id)
 );
-CREATE TABLE IF NOT EXISTS invites (
+CREATE INDEX memberships_user ON memberships(user_id);
+CREATE TABLE invites (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
-  email TEXT NOT NULL COLLATE NOCASE,
+  email CITEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN ('admin','member','viewer')),
   token_hash TEXT NOT NULL UNIQUE,
   invited_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-  expires_at INTEGER NOT NULL,
-  accepted_at INTEGER,
-  created_at INTEGER NOT NULL
+  expires_at BIGINT NOT NULL,
+  accepted_at BIGINT,
+  created_at BIGINT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS books (
+CREATE INDEX invites_ws ON invites(workspace_id);
+CREATE TABLE books (
   id TEXT PRIMARY KEY,
   workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
   contact_email TEXT,
   contact_phone TEXT,
   notes TEXT,
-  created_at INTEGER NOT NULL,
-  archived_at INTEGER
+  created_at BIGINT NOT NULL,
+  archived_at BIGINT
 );
-CREATE INDEX IF NOT EXISTS books_ws ON books(workspace_id);
-CREATE TABLE IF NOT EXISTS book_assignments (
+CREATE INDEX books_ws ON books(workspace_id);
+CREATE TABLE book_assignments (
   book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   PRIMARY KEY (book_id, user_id)
 );
-CREATE TABLE IF NOT EXISTS book_months (
+CREATE INDEX book_assignments_user ON book_assignments(user_id);
+CREATE TABLE book_months (
   book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
   month TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('awaiting','received','in_review','done')),
   note TEXT,
   updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-  updated_at INTEGER NOT NULL,
+  updated_at BIGINT NOT NULL,
   PRIMARY KEY (book_id, month)
 );
-CREATE TABLE IF NOT EXISTS book_rules (
+CREATE TABLE book_rules (
   book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,
   doc TEXT NOT NULL,
   version INTEGER NOT NULL,
   updated_by TEXT REFERENCES users(id) ON DELETE SET NULL,
-  updated_at INTEGER NOT NULL
+  updated_at BIGINT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS sessions (
+CREATE TABLE sessions (
   token_hash TEXT PRIMARY KEY,
   public_id TEXT NOT NULL UNIQUE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   csrf TEXT NOT NULL,
   mfa_passed INTEGER NOT NULL DEFAULT 0,
   mfa_attempts INTEGER NOT NULL DEFAULT 0,
-  created_at INTEGER NOT NULL,
-  last_seen_at INTEGER NOT NULL,
-  expires_at INTEGER NOT NULL,
+  created_at BIGINT NOT NULL,
+  last_seen_at BIGINT NOT NULL,
+  expires_at BIGINT NOT NULL,
   ip TEXT,
   user_agent TEXT
 );
-CREATE INDEX IF NOT EXISTS sessions_user ON sessions(user_id);
-CREATE TABLE IF NOT EXISTS tokens (
+CREATE INDEX sessions_user ON sessions(user_id);
+CREATE TABLE tokens (
   token_hash TEXT PRIMARY KEY,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   purpose TEXT NOT NULL CHECK (purpose IN ('verify','reset')),
-  expires_at INTEGER NOT NULL,
-  used_at INTEGER,
-  created_at INTEGER NOT NULL
+  expires_at BIGINT NOT NULL,
+  used_at BIGINT,
+  created_at BIGINT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS recovery_codes (
+CREATE TABLE recovery_codes (
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   code_hash TEXT NOT NULL,
-  used_at INTEGER,
+  used_at BIGINT,
   PRIMARY KEY (user_id, code_hash)
 );
-CREATE TABLE IF NOT EXISTS audit_log (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
+CREATE TABLE audit_log (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   workspace_id TEXT,
   user_id TEXT,
   action TEXT NOT NULL,
   target TEXT,
   meta TEXT,
   ip TEXT,
-  created_at INTEGER NOT NULL
+  created_at BIGINT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS audit_ws ON audit_log(workspace_id, id);
-CREATE INDEX IF NOT EXISTS audit_user ON audit_log(user_id, id);
-CREATE TABLE IF NOT EXISTS webhook_events (
+CREATE INDEX audit_ws ON audit_log(workspace_id, id);
+CREATE INDEX audit_user ON audit_log(user_id, id);
+CREATE TABLE webhook_events (
   event_id TEXT PRIMARY KEY,
-  received_at INTEGER NOT NULL
+  received_at BIGINT NOT NULL
 );
-`;
+` },
+];
 
-function open(file = DB_PATH) {
-  if (file !== ':memory:') fs.mkdirSync(path.dirname(path.resolve(file)), { recursive: true });
-  const db = new Database(file);
-  db.pragma('journal_mode = WAL');
-  db.pragma('foreign_keys = ON');
-  db.pragma('busy_timeout = 5000');
-  db.exec(SCHEMA);
+// SQL is written with ? placeholders; Postgres wants $1, $2, ... (no query here contains a literal ?).
+const toPg = sql => { let i = 0; return sql.replace(/\?/g, () => '$' + (++i)); };
+
+// A small async wrapper with the same shape as the previous synchronous driver:
+//   await db.prepare(sql).get(...params) / .all(...) / .run(...)  →  row / rows / { changes }
+//   await db.tx(async db => { ... })                              →  one transaction
+function wrap(runner) {
+  const query = (sql, params) => runner.query(toPg(sql), params);
+  return {
+    query,
+    prepare: sql => ({
+      get: async (...p) => (await query(sql, p)).rows[0],
+      all: async (...p) => (await query(sql, p)).rows,
+      run: async (...p) => ({ changes: (await query(sql, p)).rowCount }),
+    }),
+  };
+}
+
+function open(url = require('./config').DATABASE_URL) {
+  const pool = new Pool({ connectionString: url, max: Number(process.env.PG_POOL_MAX || 5), idleTimeoutMillis: 30000, connectionTimeoutMillis: 15000 });
+  pool.on('error', e => console.error('postgres pool error:', e.message));
+  const db = wrap(pool);
+  db.pool = pool;
+  db.tx = async fn => {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const out = await fn(wrap(client));
+      await client.query('COMMIT');
+      return out;
+    } catch (e) { await client.query('ROLLBACK').catch(() => {}); throw e; }
+    finally { client.release(); }
+  };
+  db.migrate = async () => {
+    await db.tx(async t => {
+      // Transaction-scoped lock: safe with PgBouncer/Neon pooled connections and with two instances starting at once.
+      await t.query('SELECT pg_advisory_xact_lock(727274)');
+      await t.query('CREATE TABLE IF NOT EXISTS schema_migrations (id INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at BIGINT NOT NULL)');
+      const done = new Set((await t.query('SELECT id FROM schema_migrations')).rows.map(r => r.id));
+      for (const m of MIGRATIONS) {
+        if (done.has(m.id)) continue;
+        await t.query(m.sql);
+        await t.query('INSERT INTO schema_migrations (id, name, applied_at) VALUES ($1, $2, $3)', [m.id, m.name, Date.now()]);
+      }
+    });
+  };
+  db.close = () => pool.end();
   return db;
 }
 
-module.exports = { open };
+module.exports = { open, MIGRATIONS };

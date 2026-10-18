@@ -330,21 +330,25 @@ function reclassify(ds) {
 
 /* ---------------------------------------------------------------- PDF extraction */
 let pdfReady = null;
-function loadScript(src) {
-  return new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load ' + src)); document.head.appendChild(s); });
-}
+// pdf.js: hosted → same-origin module files and a real worker (allowed by the CSP); offline file → embedded code via blob: URLs.
 function ensurePdf() {
-  if (window.pdfjsLib && window.pdfjsWorker) return Promise.resolve();
+  if (window.pdfjsLib) return Promise.resolve();
   if (pdfReady) return pdfReady;
   pdfReady = (async () => {
     const inlineLib = document.getElementById('lib-pdf'), inlineWorker = document.getElementById('lib-pdfworker');
+    let lib;
     if (inlineLib && inlineWorker) {
-      for (const el of [inlineWorker, inlineLib]) { const s = document.createElement('script'); s.textContent = el.textContent; document.head.appendChild(s); }
+      // Browsers will not start a worker for a page opened from disk (file://), so the worker code runs on the
+      // main thread: importing it sets globalThis.pdfjsWorker, which pdf.js then uses instead of a Worker.
+      const blobUrl = code => URL.createObjectURL(new Blob([code], { type: 'text/javascript' }));
+      await import(blobUrl(inlineWorker.textContent));
+      lib = await import(blobUrl(inlineLib.textContent));
     } else {
-      await loadScript(window.BTE_PDF_WORKER_URL);
-      await loadScript(window.BTE_PDF_URL);
+      lib = await import(window.BTE_PDF_URL);
+      lib.GlobalWorkerOptions.workerSrc = window.BTE_PDF_WORKER_URL;
     }
-    if (!window.pdfjsLib) throw new Error('The PDF reader did not load.');
+    if (!lib || !lib.getDocument) throw new Error('The PDF reader did not load.');
+    window.pdfjsLib = lib;
   })();
   pdfReady.catch(() => { pdfReady = null; });
   return pdfReady;

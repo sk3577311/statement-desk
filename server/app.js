@@ -16,13 +16,13 @@ function createApp(db) {
   const billing = require('./routes/billing')(db, auth);
 
   // Webhook first: it needs the unparsed body and is authenticated by its HMAC signature, not a session.
-  app.post('/api/billing/webhook', express.raw({ type: '*/*', limit: '256kb' }), (req, res, next) => { try { billing.webhook(req, res); } catch (e) { next(e); } });
+  app.post('/api/billing/webhook', express.raw({ type: '*/*', limit: '256kb' }), async (req, res, next) => { billing.webhook(req, res).catch(next); });
 
   app.use('/api', sec.globalLimiter, express.json({ limit: '300kb' }), sec.sessionLoader(db));
-  app.use('/api', (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+  app.use('/api', async (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
   // Auth entry points have no session token yet; they still require a same-origin request.
   const tokenFree = new Set(['/auth/signup', '/auth/login', '/auth/forgot', '/auth/reset', '/auth/verify', '/auth/resend-verification']);
-  app.use('/api', (req, res, next) => {
+  app.use('/api', async (req, res, next) => {
     if (tokenFree.has(req.path)) { const s = req.session; req.session = undefined; return sec.csrf(req, res, e => { req.session = s; next(e); }); }
     sec.csrf(req, res, next);
   });
@@ -34,7 +34,9 @@ function createApp(db) {
   app.use('/api/w/:wid', sec.requireAuth, loadWorkspace(db), wsRouter, billing.workspaceRouter);
 
   if (!cfg.isProd) app.get('/api/dev/outbox', (req, res) => res.json({ mail: outbox }));
-  app.get('/healthz', (req, res) => { db.prepare('SELECT 1').get(); res.json({ ok: true }); });
+  // /livez never touches the database: point uptime pingers here so the free database can still sleep.
+  app.get('/livez', (req, res) => res.json({ ok: true }));
+  app.get('/healthz', async (req, res) => { try { await db.query('SELECT 1'); res.json({ ok: true, db: true }); } catch { res.status(503).json({ ok: false, db: false }); } });
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.', code: 'not_found' }));
 
   const web = path.join(__dirname, '..', 'web');

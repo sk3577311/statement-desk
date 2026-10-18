@@ -79,35 +79,37 @@ function clearSessionCookie(res) {
   res.append('Set-Cookie', `${cfg.cookieName}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${cfg.secureCookies ? '; Secure' : ''}`);
 }
 
-function createSession(db, res, req, userId, mfaPassed) {
+async function createSession(db, res, req, userId, mfaPassed) {
   const token = randomToken(32), now = Date.now();
   const row = { token_hash: sha256(token), public_id: newId(), user_id: userId, csrf: randomToken(24), mfa_passed: mfaPassed ? 1 : 0,
     created_at: now, last_seen_at: now, expires_at: now + (mfaPassed ? cfg.SESSION_MAX_MS : 10 * 60e3), ip: req.ip, user_agent: String(req.get('user-agent') || '').slice(0, 200) };
-  db.prepare(`INSERT INTO sessions (token_hash, public_id, user_id, csrf, mfa_passed, created_at, last_seen_at, expires_at, ip, user_agent)
-    VALUES (@token_hash, @public_id, @user_id, @csrf, @mfa_passed, @created_at, @last_seen_at, @expires_at, @ip, @user_agent)`).run(row);
+  await db.prepare(`INSERT INTO sessions (token_hash, public_id, user_id, csrf, mfa_passed, created_at, last_seen_at, expires_at, ip, user_agent)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(row.token_hash, row.public_id, row.user_id, row.csrf, row.mfa_passed, row.created_at, row.last_seen_at, row.expires_at, row.ip, row.user_agent);
   setSessionCookie(res, token, row.expires_at - now);
   return row;
 }
-function destroySession(db, req, res) {
-  if (req.session) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(req.session.token_hash);
+async function destroySession(db, req, res) {
+  if (req.session) await db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(req.session.token_hash);
   clearSessionCookie(res);
 }
 
 // Loads req.session and req.user when the cookie is valid. Never throws.
 function sessionLoader(db) {
-  return (req, res, next) => {
+  return async (req, res, next) => {
+    try {
     const token = parseCookies(req.headers.cookie)[cfg.cookieName];
     if (!token || token.length > 100) return next();
-    const s = db.prepare('SELECT * FROM sessions WHERE token_hash = ?').get(sha256(token));
+    const s = await db.prepare('SELECT * FROM sessions WHERE token_hash = ?').get(sha256(token));
     const now = Date.now();
     if (!s) return next();
     if (s.expires_at <= now || (s.mfa_passed && now - s.last_seen_at > cfg.SESSION_IDLE_MS)) {
-      db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(s.token_hash); clearSessionCookie(res); return next();
+      await db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(s.token_hash); clearSessionCookie(res); return next();
     }
-    const u = db.prepare('SELECT * FROM users WHERE id = ?').get(s.user_id);
-    if (!u || u.disabled_at) { db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(s.token_hash); clearSessionCookie(res); return next(); }
-    if (now - s.last_seen_at > 60e3) db.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?').run(now, s.token_hash);
+    const u = await db.prepare('SELECT * FROM users WHERE id = ?').get(s.user_id);
+    if (!u || u.disabled_at) { await db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(s.token_hash); clearSessionCookie(res); return next(); }
+    if (now - s.last_seen_at > 60e3) await db.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?').run(now, s.token_hash);
     req.session = s; req.user = u;
+    } catch (e) { return next(e); }
     next();
   };
 }
