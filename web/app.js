@@ -482,13 +482,14 @@ async function pageBook(info, bid) {
   saveBtn.addEventListener('click', busy(saveBtn, async () => { err.hidden = true; try { await api('PATCH', `/api/w/${wid}/books/${bid}`, form.values()); toast('Saved.'); } catch (e) { showErr(err, e); } }));
 
   let assignPanel = null;
-  if (info.permissions['books.assign'] && info.workspace.kind === 'firm') {
-    const { members } = await api('GET', `/api/w/${wid}/members`);
+  // Firms always assign; a personal workspace needs it as soon as someone else joins.
+  const members = info.permissions['books.assign'] ? (await api('GET', `/api/w/${wid}/members`)).members : [];
+  if (members.length && (info.workspace.kind === 'firm' || members.length > 1)) {
     const chosen = new Set(book.assignees.map(a => a.id));
     const boxes = members.map(m => h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: chosen.has(m.id), onchange: e => { e.target.checked ? chosen.add(m.id) : chosen.delete(m.id); } }), `${m.name} · ${ROLE_LABEL[m.role]}`));
     const ab = h('button', { class: 'btn sm' }, 'Save assignment');
     ab.addEventListener('click', busy(ab, async () => { try { await api('PUT', `/api/w/${wid}/books/${bid}/assignees`, { userIds: [...chosen] }); toast('Assignment saved.'); } catch (e) { toast(e.message, true); } }));
-    assignPanel = h('section', { class: 'panel stack' }, h('div', null, h('h2', null, 'Assigned staff'), h('p', { class: 'small muted' }, 'Staff and viewers only see clients assigned to them. Owners and admins see everything.')), h('div', { class: 'stack', style: 'gap:6px' }, boxes), h('div', null, ab));
+    assignPanel = h('section', { class: 'panel stack' }, h('div', null, h('h2', null, 'Assigned staff'), h('p', { class: 'small muted' }, `Staff and viewers only see ${nouns(info.workspace).many} assigned to them. Owners and admins see everything.`)), h('div', { class: 'stack', style: 'gap:6px' }, boxes), h('div', null, ab));
   }
   const months = [];
   for (let i = 0; i < 6; i++) months.push(shiftMonth(thisMonth(), -i));
