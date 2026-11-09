@@ -12,13 +12,13 @@ module.exports = function meRoutes(db, auth) {
 
   // Session state for the app shell. Works for signed-out visitors too.
   r.get('/me', async (req, res) => {
-    if (!req.user) return res.json({ user: null, appName: cfg.APP_NAME, trialDays: cfg.TRIAL_DAYS });
-    if (!req.session.mfa_passed) return res.json({ user: null, mfaPending: true, csrf: req.session.csrf, appName: cfg.APP_NAME });
+    if (!req.user) return res.json({ user: null, appName: cfg.APP_NAME, trialDays: cfg.TRIAL_DAYS, contactEmail: cfg.CONTACT_EMAIL });
+    if (!req.session.mfa_passed) return res.json({ user: null, mfaPending: true, csrf: req.session.csrf, appName: cfg.APP_NAME, contactEmail: cfg.CONTACT_EMAIL });
     const u = req.user;
     const workspaces = (await db.prepare(`SELECT w.id, w.name, w.kind, w.plan, w.sub_status, w.current_period_end, w.trial_ends_at, m.role FROM workspaces w JOIN memberships m ON m.workspace_id = w.id WHERE m.user_id = ? ORDER BY w.created_at`).all(u.id))
       .map(w => ({ id: w.id, name: w.name, kind: w.kind, role: w.role, plan: effectivePlan(w).id }));
     res.json({
-      appName: cfg.APP_NAME, csrf: req.session.csrf,
+      appName: cfg.APP_NAME, csrf: req.session.csrf, contactEmail: cfg.CONTACT_EMAIL, trialDays: cfg.TRIAL_DAYS,
       user: { id: u.id, name: u.name, email: u.email, mfa: !!u.mfa_enabled_at, verified: !!u.email_verified_at, operator: cfg.OPERATOR_EMAILS.includes(u.email.toLowerCase()) },
       workspaces,
       recoveryCodesLeft: u.mfa_enabled_at ? (await db.prepare('SELECT COUNT(*) n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL').get(u.id)).n : null,

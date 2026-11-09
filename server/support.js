@@ -31,6 +31,7 @@ const PERMS = {
   'workspace.read': 'viewer',
   'workspace.update': 'admin',
   'workspace.delete': 'owner',
+  'workspace.security': 'owner', // require two-step sign-in for everyone
   'members.read': 'viewer',
   'members.manage': 'admin',
   'books.create': 'admin',
@@ -54,6 +55,7 @@ function loadWorkspace(db) {
     if (!m) return next(httpError(404, 'Workspace not found.', 'not_found'));
     if (m.suspended_at) return next(httpError(403, 'This workspace is suspended. Contact support.', 'suspended'));
     req.ws = m; req.role = m.role;
+    if (m.require_mfa && !req.user.mfa_enabled_at) return next(httpError(403, 'This workspace requires two-step sign-in. Turn it on in your account to continue.', 'mfa_required'));
     next();
   };
 }

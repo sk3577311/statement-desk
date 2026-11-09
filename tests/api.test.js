@@ -308,6 +308,29 @@ test('free Pro trial: Pro limits until it ends, then Free', async () => {
   assert.equal((await c.post(`/api/w/${c.ws}/books`, { name: 'Three' })).status, 402);
 });
 
+test('owners can require two-step sign-in for the whole workspace', async () => {
+  const owner = await account('strict@example.com');
+  const pg = new (require('pg').Client)({ connectionString: dbUrl }); await pg.connect();
+  await pg.query('UPDATE workspaces SET trial_ends_at = $1 WHERE id = $2', [Math.floor(Date.now() / 1000) + 86400, owner.ws]); // Pro seats
+  await pg.end();
+  assert.equal((await owner.patch(`/api/w/${owner.ws}`, { requireMfa: true })).status, 400, 'owner must use two-step first');
+  const secret = (await owner.post('/api/me/mfa/setup')).data.secret;
+  assert.equal((await owner.post('/api/me/mfa/enable', { code: totp(secret) })).status, 200);
+  assert.equal((await owner.post(`/api/w/${owner.ws}/invites`, { email: 'strict-admin@example.com', role: 'admin' })).status, 200);
+  const admin = new Client();
+  assert.equal((await admin.post('/api/auth/signup', { name: 'Ad', email: 'strict-admin@example.com', password: PW, inviteToken: await lastLink('strict-admin@example.com', 'invite') })).data.signedIn, true);
+  assert.equal((await admin.patch(`/api/w/${owner.ws}`, { requireMfa: true })).status, 403, 'admins cannot change it');
+  assert.equal((await owner.patch(`/api/w/${owner.ws}`, { requireMfa: true })).status, 200);
+  assert.equal((await owner.get(`/api/w/${owner.ws}`)).data.workspace.requireMfa, true);
+  const blocked = await admin.get(`/api/w/${owner.ws}/books`);
+  assert.equal(blocked.status, 403); assert.equal(blocked.data.code, 'mfa_required');
+  const s2 = (await admin.post('/api/me/mfa/setup')).data.secret;
+  assert.equal((await admin.post('/api/me/mfa/enable', { code: totp(s2) })).status, 200, 'account pages stay reachable');
+  assert.equal((await admin.get(`/api/w/${owner.ws}/books`)).status, 200);
+  const other = await account('strict-other@example.com');
+  assert.equal((await other.patch(`/api/w/${owner.ws}`, { requireMfa: false })).status, 404, 'other tenants get 404');
+});
+
 test('Razorpay webhook: signature required, duplicates ignored, stale events ignored', async () => {
   const c = await account('hook@example.com');
   const subId = (await c.post(`/api/w/${c.ws}/billing/checkout`, { plan: 'pro' })).data.subscriptionId;

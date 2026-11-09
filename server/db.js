@@ -140,6 +140,10 @@ CREATE TABLE webhook_events (
 ALTER TABLE workspaces ADD COLUMN trial_ends_at BIGINT;
 UPDATE workspaces SET trial_ends_at = EXTRACT(EPOCH FROM now())::bigint + 90 * 86400 WHERE plan = 'free';
 ` },
+  // Owners can require two-step sign-in for everyone in the workspace.
+  { id: 3, name: 'require mfa', sql: `
+ALTER TABLE workspaces ADD COLUMN require_mfa BOOLEAN NOT NULL DEFAULT false;
+` },
 ];
 
 // SQL is written with ? placeholders; Postgres wants $1, $2, ... (no query here contains a literal ?).

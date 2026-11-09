@@ -19,14 +19,23 @@ module.exports = function workspaceRoutes(db, auth) {
   /* ---------- workspace ---------- */
   r.get('/', async (req, res) => {
     const w = req.ws, plan = effectivePlan(w);
-    res.json({ workspace: { id: w.id, name: w.name, kind: w.kind, createdAt: w.created_at }, role: req.role, plan, usage: await usage(db, w.id),
-      permissions: Object.fromEntries(['workspace.update', 'workspace.delete', 'members.manage', 'books.create', 'books.archive', 'books.assign', 'audit.read', 'billing.read', 'billing.manage', 'rules.update', 'months.update'].map(p => [p, can(req.role, p)])) });
+    res.json({ workspace: { id: w.id, name: w.name, kind: w.kind, createdAt: w.created_at, requireMfa: !!w.require_mfa }, role: req.role, plan, usage: await usage(db, w.id),
+      permissions: Object.fromEntries(['workspace.update', 'workspace.delete', 'workspace.security', 'members.manage', 'books.create', 'books.archive', 'books.assign', 'audit.read', 'billing.read', 'billing.manage', 'rules.update', 'months.update'].map(p => [p, can(req.role, p)])) });
   });
 
   r.patch('/', need('workspace.update'), async (req, res) => {
-    const b = parse(z.object({ name: z.string().trim().min(1).max(80) }), req.body);
-    await db.prepare('UPDATE workspaces SET name = ? WHERE id = ?').run(b.name, req.ws.id);
-    await audit(db, req, 'workspace.renamed');
+    const b = parse(z.object({ name: z.string().trim().min(1).max(80).optional(), requireMfa: z.boolean().optional() }), req.body);
+    if (b.name !== undefined) {
+      await db.prepare('UPDATE workspaces SET name = ? WHERE id = ?').run(b.name, req.ws.id);
+      await audit(db, req, 'workspace.renamed');
+    }
+    if (b.requireMfa !== undefined && b.requireMfa !== !!req.ws.require_mfa) {
+      if (!can(req.role, 'workspace.security')) throw httpError(403, 'Only owners can change this.', 'forbidden');
+      // the owner must already use it, so turning it on never locks them out
+      if (b.requireMfa && !req.user.mfa_enabled_at) throw httpError(400, 'Turn on two-step sign-in for your own account first.', 'mfa_self');
+      await db.prepare('UPDATE workspaces SET require_mfa = ? WHERE id = ?').run(b.requireMfa, req.ws.id);
+      await audit(db, req, 'workspace.require_mfa', { meta: { on: b.requireMfa } });
+    }
     res.json({ ok: true });
   });
 

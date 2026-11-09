@@ -40,6 +40,9 @@ function createApp(db) {
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.', code: 'not_found' }));
 
   const web = path.join(__dirname, '..', 'web');
+  // RFC 9116: where to report a vulnerability.
+  app.get('/.well-known/security.txt', (req, res) => res.type('text/plain').send(
+    `Contact: mailto:${cfg.CONTACT_EMAIL}\nExpires: ${new Date(Date.now() + 180 * 864e5).toISOString()}\nPreferred-Languages: en\nPolicy: ${cfg.APP_URL}/#/security\nCanonical: ${cfg.APP_URL}/.well-known/security.txt\n`));
   app.use(express.static(web, { index: 'index.html', maxAge: 0 /* revalidate via ETag so a deploy never mixes old JS with new CSS */, setHeaders: (res, p) => { if (/\.(woff2)$/.test(p) || p.includes('/vendor/')) res.setHeader('Cache-Control', 'public, max-age=604800'); } }));
 
   // Errors: known HTTP errors get their message; anything else is logged and hidden.

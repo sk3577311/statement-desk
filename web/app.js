@@ -16,7 +16,7 @@ const shiftMonth = (m, d) => { const [y, mo] = m.split('-').map(Number); const t
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 
 // Element builder. User data is only ever set as text, never parsed as HTML.
-try { const t = localStorage.getItem('theme') || localStorage.getItem('lpTheme'); if (t) document.documentElement.dataset.theme = t; const dn = localStorage.getItem('density'); if (dn) document.documentElement.dataset.density = dn; } catch {}
+try { document.documentElement.dataset.theme = localStorage.getItem('theme') || localStorage.getItem('lpTheme') || 'dark'; const dn = localStorage.getItem('density'); if (dn) document.documentElement.dataset.density = dn; } catch {}
 const isComfy = () => document.documentElement.dataset.density === 'comfortable';
 function toggleDensity() { const d = isComfy() ? 'compact' : 'comfortable'; document.documentElement.dataset.density = d; try { localStorage.setItem('density', d); } catch {} toast(d === 'compact' ? 'Compact view' : 'Comfortable view'); }
 const isDark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
@@ -166,10 +166,10 @@ async function routeInner() {
   let me;
   try { me = await loadMe(); } catch (e) {
     if (hash === '/') { root.replaceChildren(pageHome()); return; }
-    root.replaceChildren(h('div', { class: 'auth' }, h('div', { class: 'auth-card panel' }, h('h2', null, 'Cannot reach the server'), h('p', { class: 'muted' }, e.message), h('button', { class: 'btn', onclick: route }, 'Try again')))); return;
+    authFrame(h('h2', null, 'Cannot reach the server'), h('p', { class: 'muted' }, e.message), h('button', { class: 'btn', onclick: route }, 'Try again')); return;
   }
-  const pub = { login: pageLogin, signup: pageSignup, forgot: pageForgot, reset: pageReset, verify: pageVerify, invite: pageInvite, mfa: pageMfa };
-  if (pub[p0]) return pub[p0](p1);
+  const pub = { login: pageLogin, signup: pageSignup, forgot: pageForgot, reset: pageReset, verify: pageVerify, invite: pageInvite, mfa: pageMfa, security: pageDoc, privacy: pageDoc, terms: pageDoc };
+  if (pub[p0]) return pub[p0](p0 in DOCS ? p0 : p1);
   if (!me.user) { if (hash === '/') return root.replaceChildren(pageHome()); sessionStorage.setItem('after', hash); return go(me.mfaPending ? '/mfa' : '/login'); }
   const pendingInvite = sessionStorage.getItem('invite');
   if (pendingInvite) { sessionStorage.removeItem('invite'); return go('/invite/' + pendingInvite); }
@@ -177,7 +177,10 @@ async function routeInner() {
   if (p0 === 'ops') return shell(null, 'ops', await pageOps());
   if (p0 === 'w' && p1) {
     let info;
-    try { info = await wsInfo(p1, true); } catch (e) { return shell(null, '', h('div', { class: 'panel' }, h('h2', null, 'Workspace not available'), h('p', { class: 'muted' }, e.message))); }
+    try { info = await wsInfo(p1, true); } catch (e) {
+      if (e.code === 'mfa_required') return shell(null, '', h('div', { class: 'panel stack' }, h('h2', null, 'Two-step sign-in required'), h('p', { class: 'muted', style: 'margin:0' }, 'The owner of this workspace requires two-step sign-in for everyone. Turn it on for your account, then come back.'), h('div', null, h('a', { class: 'btn primary', href: '#/account' }, 'Set up two-step sign-in'))));
+      return shell(null, '', h('div', { class: 'panel' }, h('h2', null, 'Workspace not available'), h('p', { class: 'muted' }, e.message)));
+    }
     localStorage.setItem('lastWs', p1);
     if (!p2) return shell(info, 'board', await pageBoard(info));
     if (p2 === 'books' && p3) return shell(info, 'board', await pageBook(info, p3));
@@ -265,8 +268,12 @@ function pageNoWorkspace() {
   return h('div', { class: 'panel empty' }, h('h2', null, 'You are not in any workspace'), h('p', null, 'Ask your firm to invite you, or create your own by signing up with a different email.'));
 }
 function authFrame(...kids) {
-  root.replaceChildren(h('div', { class: 'auth' }, h('div', { class: 'auth-card' }, brand(), h('div', { class: 'panel form' }, kids),
-    h('p', { class: 'promise' }, 'Statements are read inside your browser and never uploaded to our servers.'))));
+  // Split screen: brand panel on the left (hidden on phones), the form on the right.
+  root.replaceChildren(h('div', { class: 'auth' },
+    h('aside', { class: 'auth-side' }, h('div', { class: 'auth-side-in' }, brand(), h('p', null, 'Monthly bank statement review for accounting firms. Statements stay in your browser.'))),
+    h('div', { class: 'auth-main' }, h('a', { class: 'auth-home', href: '#/' }, '← Home'),
+      h('div', { class: 'auth-card' }, brand(), h('div', { class: 'panel form' }, kids),
+        h('p', { class: 'promise' }, 'Statements are read inside your browser and never uploaded to our servers. ', h('a', { href: '#/security' }, 'Security'))))));
 }
 
 /* ================================================================ auth pages */
@@ -621,7 +628,7 @@ async function checkout(wid, plan, billing) {
 
 /* ================================================================ activity */
 const ACTION_LABEL = { 'user.signup': 'Created account', 'user.login': 'Signed in', 'member.removed': 'Removed a member', 'member.left': 'Left workspace', 'member.role_changed': 'Changed a role', 'invite.sent': 'Sent an invitation', 'invite.accepted': 'Joined via invitation', 'invite.revoked': 'Withdrew an invitation',
-  'book.created': 'Added a book', 'book.updated': 'Edited book details', 'book.archived': 'Archived a book', 'book.assigned': 'Changed assignment', 'book.month_status': 'Changed monthly status', 'book.rules_updated': 'Updated merchant rules', 'book.statement_opened': 'Opened a statement', 'book.export': 'Exported transactions',
+  'workspace.require_mfa': 'Changed the two-step requirement', 'book.created': 'Added a book', 'book.updated': 'Edited book details', 'book.archived': 'Archived a book', 'book.assigned': 'Changed assignment', 'book.month_status': 'Changed monthly status', 'book.rules_updated': 'Updated merchant rules', 'book.statement_opened': 'Opened a statement', 'book.export': 'Exported transactions',
   'workspace.renamed': 'Renamed workspace', 'billing.checkout_started': 'Started checkout', 'billing.cancel_requested': 'Requested cancellation' };
 async function pageActivity(info) {
   const wid = info.workspace.id;
@@ -657,8 +664,24 @@ async function pageSettings(info) {
         return [h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), b];
       });
     } }, 'Delete workspace'))) : null;
+  let sec = null;
+  if (info.permissions['workspace.security']) {
+    const { members } = await api('GET', `/api/w/${wid}/members`);
+    const without = members.filter(m => !m.mfa).map(m => m.name);
+    const box = h('input', { type: 'checkbox', id: 'req-mfa', checked: !!info.workspace.requireMfa });
+    box.addEventListener('change', async () => {
+      try { await api('PATCH', `/api/w/${wid}`, { requireMfa: box.checked }); G.wsCache.clear(); toast(box.checked ? 'Two-step sign-in is now required.' : 'Two-step sign-in is no longer required.'); }
+      catch (e) { box.checked = !box.checked; toast(e.message, true); }
+    });
+    sec = h('section', { class: 'panel stack' }, h('h2', null, 'Security'),
+      h('label', { class: 'row', for: 'req-mfa' }, box, 'Require two-step sign-in for everyone in this workspace'),
+      h('p', { class: 'small muted', style: 'margin:0' }, without.length
+        ? `Not set up yet: ${without.join(', ')}. They will be asked to turn it on before they can open this workspace.`
+        : 'Everyone here already uses two-step sign-in.'),
+      G.me.user.mfa ? null : h('p', { class: 'small muted', style: 'margin:0' }, 'Turn it on for your own account first, on the ', h('a', { href: '#/account' }, 'Account'), ' page.'));
+  }
   return h('div', { class: 'stack' }, h('div', { class: 'page-head' }, h('h1', null, 'Workspace settings')),
-    h('section', { class: 'panel stack' }, field('Workspace name', name), h('div', null, save)), del);
+    h('section', { class: 'panel stack' }, field('Workspace name', name), h('div', null, save)), sec, del);
 }
 
 /* ================================================================ account & security */
@@ -746,7 +769,6 @@ function pageHome() {
   const jump = (id, label, cls) => h('a', { href: '#/', class: cls, onclick: scroll(id) }, label);
   const tick = h('span', { class: 'lp-tick', 'aria-hidden': 'true' }, '✓');
   const NS = 'http://www.w3.org/2000/svg';
-  const ico = d => { const s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'); for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) s.setAttribute(k, v); p.setAttribute('d', d); s.append(p); return h('span', { class: 'lp-ico', 'aria-hidden': 'true' }, s); };
   const row = (date, name, cat, amt, kind) => h('div', { class: 'lp-tr' }, h('span', { class: 'lp-d' }, date), h('span', { class: 'lp-m' }, name), h('span', { class: 'lp-c lp-c-' + kind }, cat), h('span', { class: 'lp-a' + (amt.startsWith('+') ? ' cr' : '') }, amt));
   const feat = (i, t, p) => h('div', { class: 'lp-card' }, ico(i), h('h3', null, t), h('p', null, p));
   const step = (n, t, p) => h('li', { class: 'lp-step' }, h('span', { class: 'lp-n' }, n), h('h3', null, t), h('p', null, p));
@@ -760,17 +782,21 @@ function pageHome() {
   const trial = trialText();
 
   const page = h('div', { class: 'lp' },
-    h('header', { class: 'lp-nav' }, h('div', { class: 'lp-wrap lp-nav-in' },
-      h('a', { class: 'lp-brand', href: '#/' }, h('span', { class: 'lp-logo', 'aria-hidden': 'true' }), h('span', { class: 'lp-brand-t' }, 'Statement Desk')),
-      h('nav', { class: 'lp-links', 'aria-label': 'Primary' }, jump('features', 'Features'), jump('how', 'How it works'), jump('pricing', 'Pricing'), jump('faq', 'FAQ')),
-      h('div', { class: 'lp-nav-cta' }, h('button', { class: 'lp-theme', type: 'button', 'aria-label': 'Toggle light and dark theme' }, ico('M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z'), ico('M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4')), h('a', { class: 'lp-link', href: '#/login' }, 'Sign in'), h('a', { class: 'lp-btn solid sm', href: '#/signup' }, 'Get started')))),
+    h('a', { class: 'lp-announce', href: '#/signup' }, trial ? `New workspaces get Pro free for ${trial}` : 'Statements are read on your device and never uploaded', h('span', { 'aria-hidden': 'true' }, ' →')),
+    lpNav([jump('features', 'Features'), jump('how', 'How it works'), jump('pricing', 'Pricing'), h('a', { href: '#/security' }, 'Security'), jump('faq', 'FAQ')]),
     h('main', null,
-      h('section', { class: 'lp-hero' }, h('div', { class: 'lp-wrap' },
-        h('span', { class: 'lp-badge' }, h('i', null), 'Private AI that runs on your device. Statements are never uploaded.'),
-        h('h1', null, 'Monthly statement review, ', h('em', null, 'on autopilot.')),
-        h('p', { class: 'lp-sub' }, 'On-device AI sorts every transaction, flags duplicates and unusual payments, writes your review notes and moves each client along the board. Built for accounting firms that review hundreds of statements a month.'),
-        h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free'), jump('how', 'See how it works', 'lp-btn line lg')),
-        h('p', { class: 'lp-fine' }, trial ? `Pro free for your first ${trial}. No card needed.` : 'Free plan available. No card needed.'),
+      h('section', { class: 'lp-hero' }, h('div', { class: 'lp-wrap lp-hero-in' },
+        h('div', { class: 'lp-hero-copy' },
+          h('p', { class: 'lp-kicker' }, h('i', null), 'Bank statement review for CA firms'),
+          h('h1', null, 'Monthly statement review, ', h('em', null, 'on autopilot.')),
+          h('p', { class: 'lp-sub' }, 'On-device AI sorts every transaction, flags duplicates and unusual payments, writes your review notes and exports to Tally. Your clients’ statements never leave your browser.'),
+          h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Get started'), jump('how', 'See how it works', 'lp-btn line lg')),
+          h('p', { class: 'lp-fine' }, trial ? `Pro free for your first ${trial}. No card needed.` : 'Free plan available. No card needed.')),
+        h('div', { class: 'lp-glow', 'aria-hidden': 'true' }, Array.from({ length: 9 }, (_, i) => h('i', { style: `--i:${i}` }))))),
+      h('section', { class: 'lp-trust' }, h('div', { class: 'lp-wrap lp-trust-in' },
+        ['Reads PDF, CSV and Excel', 'Exports to Tally', 'On-device AI, zero uploads', 'Two-step sign-in', 'Full audit trail'].map(t => h('span', null, tick.cloneNode(true), t)))),
+      h('section', { class: 'lp-sec lp-demo' }, h('div', { class: 'lp-wrap' },
+        h('p', { class: 'lp-eyebrow' }, 'The review screen'), h('h2', null, 'Every entry sorted before you look'),
         h('div', { class: 'lp-shot', role: 'img', 'aria-label': 'Preview of the Statement Desk review screen with sample data' },
           h('div', { class: 'lp-bar' }, h('i', null), h('i', null), h('i', null), h('span', null, 'statementdesk · March review')),
           h('div', { class: 'lp-app' },
@@ -782,8 +808,6 @@ function pageHome() {
                 row('05 Mar', 'Client payment · Acme', 'Income', '+₹92,000', 'c'), row('07 Mar', 'Indian Oil', 'Travel', '−₹3,150', 'd'),
                 row('09 Mar', 'Unknown merchant', 'Needs review', '−₹2,400', 'w')))))
       )),
-      h('section', { class: 'lp-trust' }, h('div', { class: 'lp-wrap lp-trust-in' },
-        ['On-device AI, zero uploads', 'Two-step sign-in (TOTP)', 'Role-based access', 'Full audit trail'].map(t => h('span', null, tick.cloneNode(true), t)))),
       h('section', { class: 'lp-sec', id: 'features' }, h('div', { class: 'lp-wrap' },
         h('p', { class: 'lp-eyebrow' }, 'Features'), h('h2', null, 'The busywork, done for you'),
         h('p', { class: 'lp-lead' }, 'Autopilot does the sorting, checking and chasing. Your team only looks at what needs a human.'),
@@ -805,7 +829,8 @@ function pageHome() {
           h('p', { class: 'lp-lead' }, 'Most tools upload your statements. Statement Desk does the reading on your own device, so the sensitive part never reaches a server.')),
         h('div', { class: 'lp-two' },
           h('div', { class: 'lp-box' }, h('h3', null, 'Stays in your browser'), h('ul', null, ['Transactions and amounts', 'Balances and descriptions', 'Reference numbers', 'The statement file itself'].map(t => h('li', null, t)))),
-          h('div', { class: 'lp-box' }, h('h3', null, 'Saved to your workspace'), h('ul', null, ['Merchant-name rules', 'Your own-account keywords', 'Client names and status', 'Counts and file types'].map(t => h('li', null, t))))))),
+          h('div', { class: 'lp-box' }, h('h3', null, 'Saved to your workspace'), h('ul', null, ['Merchant-name rules', 'Your own-account keywords', 'Client names and status', 'Counts and file types'].map(t => h('li', null, t))))),
+        h('a', { class: 'lp-more', href: '#/security' }, 'How we protect your data →'))),
       h('section', { class: 'lp-sec alt', id: 'pricing' }, h('div', { class: 'lp-wrap' },
         h('p', { class: 'lp-eyebrow' }, 'Pricing'), h('h2', null, 'Simple plans that scale with your clients'),
         h('p', { class: 'lp-lead' }, trial ? `Every new workspace gets Pro free for the first ${trial}, so you can try it on real clients. Keep it, or stay on Free.` : 'Start free. Upgrade when you add clients or teammates.'),
@@ -825,10 +850,90 @@ function pageHome() {
         h('h2', null, 'Make this month’s review the easy one'),
         h('p', { class: 'lp-lead' }, 'Create a free workspace in under a minute.'),
         h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free'), h('a', { class: 'lp-btn line lg', href: '#/login' }, 'Sign in'))))),
-    h('footer', { class: 'lp-foot' }, h('div', { class: 'lp-wrap lp-foot-in' },
-      h('span', null, '© ' + new Date().getFullYear() + ' Statement Desk'), h('span', null, 'Statements never leave your browser.'))));
+    lpFoot());
   lpInit(page);
   return page;
+}
+
+function lpIco(d) { const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'); for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) s.setAttribute(k, v); p.setAttribute('d', d); s.append(p); return h('span', { class: 'lp-ico', 'aria-hidden': 'true' }, s); }
+const ico = lpIco;
+// Header shared by the landing and policy pages.
+function lpNav(links) {
+  return h('header', { class: 'lp-nav' }, h('div', { class: 'lp-wrap lp-nav-in' },
+    h('a', { class: 'lp-brand', href: '#/' }, h('span', { class: 'lp-logo', 'aria-hidden': 'true' }), h('span', { class: 'lp-brand-t' }, 'Statement Desk')),
+    h('nav', { class: 'lp-links', 'aria-label': 'Primary' }, links),
+    h('div', { class: 'lp-nav-cta' },
+      h('button', { class: 'lp-theme', type: 'button', 'aria-label': 'Toggle light and dark theme' }, lpIco('M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z'), lpIco('M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4')),
+      G.me?.user ? h('a', { class: 'lp-btn solid sm', href: '#/w' }, 'Open app') : [h('a', { class: 'lp-btn line sm', href: '#/login' }, 'Log in'), h('a', { class: 'lp-btn solid sm', href: '#/signup' }, 'Sign up')])));
+}
+function lpFoot() {
+  const mail = G.me?.contactEmail;
+  return h('footer', { class: 'lp-foot' }, h('div', { class: 'lp-wrap lp-foot-in' },
+    h('div', { class: 'lp-foot-brand' }, h('a', { class: 'lp-brand', href: '#/' }, h('span', { class: 'lp-logo', 'aria-hidden': 'true' }), 'Statement Desk'), h('p', null, 'Statements never leave your browser.')),
+    h('nav', { class: 'lp-foot-links', 'aria-label': 'Footer' }, h('a', { href: '#/security' }, 'Security'), h('a', { href: '#/privacy' }, 'Privacy'), h('a', { href: '#/terms' }, 'Terms'), mail ? h('a', { href: 'mailto:' + mail }, 'Contact') : null, h('a', { href: '#/login' }, 'Log in')),
+    h('p', { class: 'lp-foot-c' }, '© ' + new Date().getFullYear() + ' Statement Desk')));
+}
+
+/* ================================================================ public policy pages */
+// Plain statements of what the code does. Keep them true: change the page when the behaviour changes.
+const DOCS = {
+  security: () => ({ eyebrow: 'Security', title: 'How we protect your data', lead: 'Statement Desk is built so the most sensitive part of your work, the bank statement itself, never reaches us. This page says exactly what we hold and how it is protected.', sections: [
+    ['Statements stay on your device', 'Statement files are opened and read inside your browser. Transactions, amounts, balances, descriptions and reference numbers are never sent to our servers or to any AI provider. The AI that sorts entries runs in your browser too.',
+      'The server stores only what is needed to run your workspace:', ['Your account: name, email, a hash of your password and your two-step sign-in settings', 'Your workspace: its members and their roles, client (book) names, monthly status and assignments', 'Merchant-name rules, your own-account keywords and Tally ledger names', 'Counts and file types of the statements you open'],
+      'Every release runs an automated test that opens real statements end to end, then searches every database table for statement text. A release that stores any cannot ship.',
+      'To let you reopen a statement later, the last one you opened for a book can be kept in this browser’s own storage. It stays on that device; clear it from your browser settings at any time.'],
+    ['Signing in', ['Passwords are hashed with scrypt, a slow, memory-hard algorithm. We never store or see them in plain text.', 'Two-step sign-in works with any authenticator app (TOTP), with one-time recovery codes. Authenticator secrets are encrypted with AES-256-GCM; recovery codes are stored only as hashes.', 'Workspace owners can require two-step sign-in for every member.', 'Sessions use HttpOnly, Secure, SameSite cookies that scripts cannot read. They expire after a period without use and after a maximum age, and you can sign out any device from your account page.', 'Changing your password signs out your other devices.', 'Sign-in, sign-up and password-reset attempts are rate limited per account and per network address.']],
+    ['Inside your workspace', ['Every request is checked against the workspace it belongs to. Automated tests try to read and change other firms’ records on every route, and each attempt must be refused.', 'Four roles: owner, admin, member and viewer. Members see only the client books assigned to them.', 'An activity log records changes to members, books, rules, settings and billing: who made them and when.']],
+    ['On the wire and in the browser', ['All traffic uses HTTPS, with HSTS so browsers refuse plain HTTP.', 'A strict Content Security Policy allows scripts only from our own site, which blocks injected code.', 'Every change is protected against cross-site request forgery with per-session tokens and origin checks.', 'Fonts and libraries are served from our own domain. The only outside script is Razorpay’s checkout, loaded when you choose to pay. Card and UPI details are entered with Razorpay and never reach our servers.', 'No analytics, advertising or tracking scripts.']],
+    ['Infrastructure', 'The application runs on Render, the database is managed PostgreSQL on Neon, and email is sent through Brevo. Payments are handled by Razorpay. Each is reached over encrypted connections, and production refuses to start without HTTPS and its encryption key.'],
+    ['Your data, your control', ['Download your account data as a file from your account page.', 'Delete your account from the same page.', 'Owners can delete a workspace, which removes its books, rules and activity log.']],
+    ['Reporting a vulnerability', () => P('If you find a security problem, email ', mailLink(), ' with the steps to reproduce it. We will acknowledge your report and keep you updated while we fix it.'),
+      'Please do not access or change other people’s data, and do not disrupt the service while testing. We will not take action against good-faith research that follows these rules.',
+      () => P('Our contact details are also published at ', h('a', { href: '/.well-known/security.txt' }, '/.well-known/security.txt'), '.')],
+  ] }),
+  privacy: () => ({ eyebrow: 'Privacy policy', title: 'Your privacy', lead: 'This policy explains what personal data Statement Desk handles, why, and the rights you have under India’s Digital Personal Data Protection Act, 2023.', sections: [
+    ['Who we are', 'Statement Desk provides software for reviewing bank statements. We decide how your account data is used, so for that data we are the data fiduciary. Information you add about your own clients, such as client names, is processed on behalf of your firm, which decides why it is used.',
+      () => P('Questions or requests: ', mailLink(), '.')],
+    ['What we never collect', 'The contents of bank statements. Files are read inside your browser; transactions, amounts, balances, descriptions and reference numbers are not sent to us.'],
+    ['What we collect', ['Account: your name, email address, a hash of your password, and your two-step sign-in settings.', 'Workspace: its name, members and their roles, invitations (the invitee’s email address), client book names, monthly status, assignments, merchant-name rules, own-account keywords and Tally ledger names.', 'Usage counts: how many statements were opened and their file types.', 'Billing: your plan and the subscription and payment references from Razorpay. Card and UPI details are held by Razorpay, not by us.', 'Security records: the IP address and browser type of your signed-in sessions, and the IP address on activity-log entries.']],
+    ['Why we use it', ['To provide the service and keep your workspace working.', 'To sign you in securely and protect accounts from abuse.', 'To send emails about your account: verification, password resets, invitations and billing.', 'To process payments for paid plans.', 'To meet legal obligations.'],
+      'We do not sell your data, use it for advertising, or share it for anyone else’s marketing.'],
+    ['Who processes it for us', ['Render: hosts the application.', 'Neon: hosts the database.', 'Brevo: sends our emails.', 'Razorpay: processes payments.'], 'These providers act on our instructions and may store data outside India.'],
+    ['Cookies and browser storage', ['One cookie keeps you signed in. It is strictly necessary and is not used for tracking.', 'Your browser’s local storage remembers preferences such as theme, density and the last workspace you opened.', 'Your browser’s own database can keep the last statement you opened for a book so you can reopen it. It never leaves your device.'], 'We do not use analytics or advertising cookies.'],
+    ['How long we keep it', ['Account and workspace data: while your account exists. Deleting your account or workspace removes it.', 'Expired sessions and sign-in links are deleted automatically.', 'Billing records may be kept longer where tax or accounting law requires.']],
+    ['Your rights', ['Access: download your account data from your account page.', 'Correction: change your name and email from your account page, or ask us.', 'Erasure: delete your account from your account page, or ask us.', 'Withdraw consent: stop using the service and delete your account.', 'Nominate: name someone to exercise these rights if you cannot.', 'Grievance: complain to us, and if you are not satisfied, to the Data Protection Board of India.'],
+      () => P('Our grievance officer can be reached at ', mailLink(), '. We will respond within the time the law requires.')],
+    ['Children', 'Statement Desk is meant for professionals and is not for anyone under 18.'],
+    ['Changes', 'If we change this policy we will update the date on this page, and tell you by email before any change that reduces your rights.'],
+  ] }),
+  terms: () => ({ eyebrow: 'Terms of service', title: 'Terms of service', lead: 'These terms apply when you use Statement Desk. By creating an account you agree to them.', sections: [
+    ['Your account', ['You must be at least 18 and able to accept these terms, for yourself or for the firm you sign up for.', 'Keep your password and two-step sign-in device safe. You are responsible for what happens in your account.', 'Workspace owners decide who joins their workspace and what role each person has.']],
+    ['Your data', ['You own the data you add. We use it only to provide the service, as described in the privacy policy.', 'Statements are read on your device and are not stored by us, so keep your own copies.', 'You confirm you are allowed to process your clients’ information in Statement Desk.']],
+    ['Fair use', ['Do not break the law, harm other users, or try to get around security, rate limits or plan limits.', 'Do not probe the service in a way that disrupts it, or access data that is not yours. See the security page for how to report a vulnerability.', 'Do not resell the service without our written permission.']],
+    ['Plans and payment', () => ['Prices are shown in Indian rupees on our website. Paid plans renew each month through Razorpay until you cancel.', trialText() ? `New workspaces get Pro free for ${trialText()}. Nothing is charged when it ends unless you choose a plan.` : null, 'You can cancel at any time from the billing page. Your plan continues until the end of the period you paid for.', 'Payments already made are not refunded for part of a month, except where the law requires.', 'We may change prices with at least 30 days’ notice by email.'].filter(Boolean)],
+    ['AI suggestions are not advice', 'Categories, exception flags, review notes and Tally exports are produced automatically to save you time. They can be wrong. Check them before you rely on them; they are not accounting, tax or legal advice.'],
+    ['Availability and changes', 'We work to keep Statement Desk available and secure but cannot promise it will never be interrupted. We may improve or change features; we will tell you before removing anything you pay for.'],
+    ['Suspension and closing', 'We may suspend an account that breaks these terms or puts other users at risk. You can delete your account at any time from your account page.'],
+    ['Liability', 'Statement Desk is provided as is. As far as the law allows, we are not liable for indirect or consequential losses, and our total liability for any claim is limited to the amount you paid us in the 12 months before it.'],
+    ['Law', 'These terms are governed by the laws of India, and the courts of India have jurisdiction.'],
+    ['Contact', () => P('Questions about these terms: ', mailLink(), '.')],
+  ] }),
+};
+const P = (...parts) => h('p', null, ...parts);
+function mailLink() { const m = G.me?.contactEmail || ''; return h('a', { href: 'mailto:' + m }, m); }
+function pageDoc(kind) {
+  const d = DOCS[kind](), body = b => { b = typeof b === 'function' ? b() : b; return Array.isArray(b) ? h('ul', null, b.map(x => h('li', null, x))) : typeof b === 'string' ? P(b) : b; };
+  const others = Object.keys(DOCS).filter(k => k !== kind).map(k => h('a', { href: '#/' + k }, DOCS[k]().eyebrow));
+  const page = h('div', { class: 'lp' },
+    lpNav([h('a', { href: '#/' }, 'Product'), ...Object.keys(DOCS).map(k => h('a', { href: '#/' + k, 'aria-current': k === kind ? 'page' : null }, k[0].toUpperCase() + k.slice(1)))]),
+    h('main', { class: 'lp-doc' }, h('div', { class: 'lp-wrap lp-doc-in' },
+      h('header', { class: 'lp-doc-head' }, h('p', { class: 'lp-eyebrow' }, d.eyebrow), h('h1', null, d.title), h('p', { class: 'lp-lead' }, d.lead), h('p', { class: 'lp-fine' }, 'Last updated 9 November 2026')),
+      d.sections.map(([t, ...b]) => h('section', null, h('h2', null, t), b.map(body))),
+      h('p', { class: 'lp-doc-more' }, 'See also: ', others.flatMap((a, i) => i ? [' · ', a] : [a])))),
+    lpFoot());
+  lpInit(page);
+  document.title = d.eyebrow + ' · ' + G.appName;
+  root.replaceChildren(page);
 }
 
 // Landing page motion + theme. Transform/opacity only; one IntersectionObserver; honours reduced motion.
