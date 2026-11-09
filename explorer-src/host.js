@@ -57,7 +57,7 @@
       version = r.version;
       bar(b.book);
       show(r.canEdit ? 'Rules are saved to this book automatically' : 'View only: your role cannot change rules');
-      return { doc: r.doc, canEdit: r.canEdit };
+      return { doc: r.doc, canEdit: r.canEdit, lastOpened: b.lastOpened };
     },
     save(doc) { pending = JSON.parse(JSON.stringify(doc)); clearTimeout(timer); timer = setTimeout(flush, 500); },
     log(type, rows, format, month) {

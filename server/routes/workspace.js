@@ -166,7 +166,13 @@ module.exports = function workspaceRoutes(db, auth) {
     const b = await bookFor(db, req, req.params.bid);
     const assignees = await db.prepare('SELECT u.id, u.name, u.email FROM book_assignments a JOIN users u ON u.id = a.user_id WHERE a.book_id = ?').all(b.id);
     const months = await db.prepare('SELECT month, status, note, updated_at FROM book_months WHERE book_id = ? ORDER BY month DESC LIMIT 24').all(b.id);
-    res.json({ book: bookOut(b, { assignees, months }), canEdit: can(req.role, 'books.update'), canRules: can(req.role, 'rules.update') });
+    // Who last opened a statement here, so others know whom to ask for the file (the file itself never reaches us).
+    // ponytail: scans this workspace's audit rows via audit_ws; add an index on (target, action) if logs grow large.
+    const lo = await db.prepare(`SELECT a.user_id, a.meta, a.created_at, u.name FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
+      WHERE a.workspace_id = ? AND a.target = ? AND a.action = 'book.statement_opened' ORDER BY a.id DESC LIMIT 1`).get(req.ws.id, b.id);
+    const m = lo ? JSON.parse(lo.meta || '{}') : null;
+    const lastOpened = lo ? { by: lo.name || 'A former member', mine: lo.user_id === req.user.id, at: Number(lo.created_at), rows: m.rows ?? null, format: m.format || null, month: m.month || null } : null;
+    res.json({ book: bookOut(b, { assignees, months }), lastOpened, canEdit: can(req.role, 'books.update'), canRules: can(req.role, 'rules.update') });
   });
 
   r.patch('/books/:bid', need('books.update'), async (req, res) => {
@@ -248,7 +254,7 @@ module.exports = function workspaceRoutes(db, auth) {
     const book = await bookFor(db, req, req.params.bid);
     limit('events:' + req.user.id, 120, 3600e3);
     const b = parse(z.object({ type: z.enum(['statement_opened', 'export']), rows: z.number().int().min(0).max(1e6), format: z.enum(['xlsx', 'xls', 'csv', 'pdf', 'tally', 'other']), month: z.string().regex(MONTH).optional() }), req.body);
-    await audit(db, req, 'book.' + b.type, { target: book.id, meta: { rows: b.rows, format: b.format } });
+    await audit(db, req, 'book.' + b.type, { target: book.id, meta: { rows: b.rows, format: b.format, ...(b.month && { month: b.month }) } });
     // Autopilot: opening a statement for a month that is still awaiting it (or just received) starts the review.
     let status;
     if (b.type === 'statement_opened' && b.month && b.rows > 0 && can(req.role, 'months.update')) {

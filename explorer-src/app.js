@@ -1182,6 +1182,14 @@ async function boot() {
       if (READONLY) { $$('#settings input, #settings button').forEach(e => { e.disabled = true; }); }
       const k = await kept.get(host().key).catch(() => null);
       if (k?.file && !S.file) { selectFile(k.file); await processSelected({ restored: true, sheet: k.sheet }); }
+      // Nothing kept in this browser: say who opened the last statement, since it was never uploaded.
+      const o = r.lastOpened;
+      if (!S.file && o) {
+        const what = (o.month ? 'the ' + new Date(o.month + '-01T00:00:00Z').toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' }) + ' statement' : 'a statement') + (o.format ? ` (${o.format.toUpperCase()}${o.rows != null ? `, ${o.rows} entries` : ''})` : '');
+        const day = new Date(o.at).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+        setStatus('info', o.mine ? `<b>You opened ${what} on ${day}</b> in another browser, or pressed Reset. Statements are never uploaded, so choose the file again.`
+          : `<b>${esc(o.by)} opened ${what} on ${day}.</b> Statements stay in the browser that opened them and are never uploaded. Ask ${esc(o.by)} for the file and open it here.`);
+      }
     } catch (e) { setStatus('err', `<b>Could not load this book.</b> ${esc(e.message || String(e))}`); $('#process').disabled = true; $('#file').disabled = true; }
     return;
   }

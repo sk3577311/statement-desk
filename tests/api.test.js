@@ -245,6 +245,12 @@ test('roles: invites, member sees only assigned books, viewer is read-only, admi
   assert.equal((await staff.get(`/api/w/${owner.ws}/books/${b1}`)).status, 404);
   assert.equal((await owner.put(`/api/w/${owner.ws}/books/${b1}/assignees`, { userIds: [staff.user.id, viewer.user.id] })).status, 200);
   assert.deepEqual((await staff.get(`/api/w/${owner.ws}/books`)).data.books.map(b => b.name), ['Client One']);
+  // Statements never leave the browser that opened them, so the book tells others who opened one and when.
+  assert.equal((await staff.get(`/api/w/${owner.ws}/books/${b1}`)).data.lastOpened, null);
+  await owner.post(`/api/w/${owner.ws}/books/${b1}/events`, { type: 'statement_opened', rows: 7, format: 'csv', month: '2026-10' });
+  const seen = (await staff.get(`/api/w/${owner.ws}/books/${b1}`)).data.lastOpened;
+  assert.deepEqual({ ...seen, at: typeof seen.at }, { by: 'Test User', mine: false, at: 'number', rows: 7, format: 'csv', month: '2026-10' });
+  assert.equal((await owner.get(`/api/w/${owner.ws}/books/${b1}`)).data.lastOpened.mine, true);
   assert.equal((await staff.get(`/api/w/${owner.ws}/books/${b2}`)).status, 404, 'unassigned book hidden');
   assert.equal((await staff.put(`/api/w/${owner.ws}/books/${b1}/months/2026-10`, { status: 'in_review' })).status, 200);
   assert.equal((await staff.post(`/api/w/${owner.ws}/books`, { name: 'Sneaky' })).status, 403, 'member cannot create books');

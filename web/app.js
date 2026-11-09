@@ -310,6 +310,11 @@ function pageMfa() {
   code.focus();
 }
 // Length of the free Pro period, from the server (TRIAL_DAYS); '' when there is none.
+// Statements stay in the browser that opened them, so tell everyone else whom to ask for the file.
+function openedText(o) {
+  const what = (o.month ? `the ${monthLabel(o.month)} statement` : 'a statement') + (o.format ? ` (${o.format.toUpperCase()}${o.rows != null ? `, ${o.rows} entries` : ''})` : '');
+  return `${o.mine ? 'You' : o.by} opened ${what} on ${fmtDay(o.at)}. Statements stay in the browser that opened them and are never uploaded, so ${o.mine ? 'open the file again in the explorer' : `ask ${o.by} for the file and open it in the explorer`}.`;
+}
 function trialText() { const d = G.me?.trialDays || 0; return !d ? '' : d >= 60 ? `${Math.round(d / 30)} months` : `${d} days`; }
 function pageSignup() {
   if (G.me?.user) return afterLogin();
@@ -482,7 +487,7 @@ function addBookDialog(info) {
 /* ================================================================ book detail */
 async function pageBook(info, bid) {
   const wid = info.workspace.id, n = nouns(info.workspace);
-  const { book, canEdit } = await api('GET', `/api/w/${wid}/books/${bid}`);
+  const { book, canEdit, lastOpened } = await api('GET', `/api/w/${wid}/books/${bid}`);
   const form = bookForm(book), err = errBox();
   Object.values(form.f).forEach(el => { el.disabled = !canEdit; });
   const saveBtn = h('button', { class: 'btn primary', hidden: !canEdit }, 'Save details');
@@ -515,6 +520,8 @@ async function pageBook(info, bid) {
     h('div', { class: 'page-head' }, h('div', null, h('a', { href: '#/w/' + wid, class: 'small' }, '← All ' + n.many), h('h1', null, book.name)),
       h('a', { class: 'btn primary', href: `/explorer.html?w=${wid}&b=${bid}` }, 'Open statement explorer')),
     h('div', { class: 'note' }, 'The explorer reads statements in your browser. Nothing from the statement is uploaded; only merchant rules you save are stored with this ' + n.one + '.'),
+    lastOpened && !lastOpened.mine ? h('div', { class: 'panel stack', style: 'gap:6px' }, h('strong', null, 'Statement opened by ' + lastOpened.by),
+      h('p', { class: 'muted', style: 'margin:0' }, openedText(lastOpened))) : null,
     h('div', { class: 'grid2' },
       h('section', { class: 'panel stack' }, h('h2', null, 'Details'), err, form.node, h('div', { class: 'row' }, saveBtn, archive)),
       h('div', { class: 'stack' }, h('section', { class: 'panel stack' }, h('h2', null, 'Monthly status'), h('div', { class: 'tbl-wrap' }, history)), assignPanel)));
