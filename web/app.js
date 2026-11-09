@@ -699,7 +699,7 @@ function pageHome() {
 
   const page = h('div', { class: 'lp' },
     h('header', { class: 'lp-nav' }, h('div', { class: 'lp-wrap lp-nav-in' },
-      h('a', { class: 'lp-brand', href: '#/' }, h('span', { class: 'lp-logo', 'aria-hidden': 'true' }), 'Statement Desk'),
+      h('a', { class: 'lp-brand', href: '#/' }, h('span', { class: 'lp-logo', 'aria-hidden': 'true' }), h('span', { class: 'lp-brand-t' }, 'Statement Desk')),
       h('nav', { class: 'lp-links', 'aria-label': 'Primary' }, jump('features', 'Features'), jump('how', 'How it works'), jump('pricing', 'Pricing'), jump('faq', 'FAQ')),
       h('div', { class: 'lp-nav-cta' }, h('button', { class: 'lp-theme', type: 'button', 'aria-label': 'Toggle light and dark theme' }, ico('M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z'), ico('M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4')), h('a', { class: 'lp-link', href: '#/login' }, 'Sign in'), h('a', { class: 'lp-btn solid sm', href: '#/signup' }, 'Get started')))),
     h('main', null,
