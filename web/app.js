@@ -103,7 +103,7 @@ function dialog(title, body, actions) {
   return close;
 }
 function busy(btn, fn) {
-  return async (e) => { e?.preventDefault?.(); if (btn.disabled) return; btn.disabled = true; try { await fn(); } finally { btn.disabled = false; } };
+  return async (e) => { e?.preventDefault?.(); if (btn.disabled) return; btn.disabled = true; btn.classList.add('loading'); try { await fn(); } finally { btn.disabled = false; btn.classList.remove('loading'); } };
 }
 function download(name, text) {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
@@ -121,7 +121,18 @@ async function wsInfo(wid, fresh) {
   if (!fresh && G.wsCache.has(wid)) return G.wsCache.get(wid);
   const d = await api('GET', `/api/w/${wid}`); G.wsCache.set(wid, d); return d;
 }
+const bar = h('i', { class: 'topbar' }); document.body.append(bar);
+let barN = 0;
+const barStart = () => { barN++; bar.className = 'topbar on'; };
+const barDone = () => { if (--barN > 0) return; bar.className = 'topbar end'; setTimeout(() => { if (!barN) bar.className = 'topbar'; }, 300); };
+const skeleton = () => h('div', { class: 'boot in-main', role: 'status', 'aria-label': 'Loading' }, h('i', { class: 'sk' }), h('i', { class: 'sk w2' }), h('i', { class: 'sk w3' }), h('i', { class: 'sk blk' }));
 async function route() {
+  barStart();
+  const m = document.getElementById('main');
+  if (m && location.hash.startsWith('#/w/')) m.replaceChildren(skeleton());
+  try { await routeInner(); } finally { barDone(); }
+}
+async function routeInner() {
   const hash = location.hash.slice(1) || '/';
   const [p0, p1, p2, p3] = hash.split('?')[0].split('/').filter(Boolean);
   window.scrollTo(0, 0);
@@ -210,7 +221,7 @@ function pageLogin() {
       if (e.code === 'unverified') extra.append(h('button', { class: 'btn sm', type: 'button', onclick: async () => { await api('POST', '/api/auth/resend-verification', { email: email.value }); toast('If the account exists, a new link is on its way.'); } }, 'Send the link again'));
     }
   }) }, h('h1', null, 'Sign in'), err, extra, field('Email', email), field('Password', pw), btn,
-    h('div', { class: 'auth-foot' }, h('a', { href: '#/signup' }, 'Create an account'), h('a', { href: '#/forgot' }, 'Forgot password?')));
+    h('div', { class: 'auth-foot' }, h('a', { class: 'btn ghost sm', href: '#/signup' }, 'Create an account'), h('a', { class: 'btn ghost sm', href: '#/forgot' }, 'Forgot password?')));
   authFrame(form); email.focus();
 }
 function pageMfa() {
@@ -222,7 +233,7 @@ function pageMfa() {
     try { await api('POST', '/api/auth/mfa', { code: code.value }); afterLogin(); }
     catch (e) { showErr(err, e); if (e.status === 429 || e.code === 'unauthenticated') setTimeout(() => go('/login'), 1500); }
   }) }, h('h1', null, 'Two-step sign-in'), h('p', { class: 'muted small' }, 'Enter the 6-digit code from your authenticator app, or one of your recovery codes.'), err, field('Code', code), btn,
-    h('div', { class: 'auth-foot' }, h('a', { href: '#/login' }, 'Use a different account'))));
+    h('div', { class: 'auth-foot' }, h('a', { class: 'btn ghost sm', href: '#/login' }, 'Use a different account'))));
   code.focus();
 }
 function pageSignup() {
@@ -251,7 +262,7 @@ function pageSignup() {
     inviteToken ? h('p', { class: 'muted small' }, 'Use the email address the invitation was sent to.') : h('div', { class: 'field' }, h('span', { class: 'hint' }, 'Who are you reviewing statements for?'), seg),
     field('Your name', name), field('Email', email), field('Password', pw, 'At least 10 characters. A short sentence works well.'),
     inviteToken ? null : h('div', { class: 'field' }, wsLabel, wsName), btn,
-    h('div', { class: 'auth-foot' }, h('a', { href: '#/login' }, 'I already have an account')));
+    h('div', { class: 'auth-foot' }, h('a', { class: 'btn ghost sm', href: '#/login' }, 'I already have an account')));
   authFrame(form); name.focus();
 }
 function pageForgot() {

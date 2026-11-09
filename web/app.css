@@ -426,3 +426,18 @@ kbd{font:500 .72rem var(--f-mono); border:1px solid var(--line); border-bottom-w
 .lp-card,.lp-plan,.lp-box,.lp-step{position:relative; isolation:isolate}
 .lp-card::before,.lp-plan::before,.lp-box::before,.lp-step::before{content:""; position:absolute; inset:0; border-radius:inherit; z-index:-1; opacity:0; transition:opacity .25s; pointer-events:none; background:radial-gradient(260px circle at var(--mx,50%) var(--my,50%), color-mix(in srgb,var(--ac) 16%,transparent), transparent 70%)}
 .lp-card:hover::before,.lp-plan:hover::before,.lp-box:hover::before,.lp-step:hover::before{opacity:1}
+
+/* ===== Loaders ===== */
+.topbar{position:fixed; top:0; left:0; height:2px; width:100%; background:var(--accent); transform:scaleX(0); transform-origin:left; opacity:0; z-index:200; pointer-events:none}
+.topbar.on{opacity:1; transform:scaleX(.8); transition:transform 8s cubic-bezier(.1,.6,.2,1)}
+.topbar.end{opacity:0; transform:scaleX(1); transition:transform .2s, opacity .3s .15s}
+.btn.loading{position:relative; color:transparent!important; pointer-events:none}
+.btn.loading::after{content:""; position:absolute; width:14px; height:14px; border-radius:50%; border:2px solid var(--ink-3); border-top-color:var(--ink); inset:0; margin:auto}
+.btn.primary.loading::after{border-color:color-mix(in srgb,var(--bg) 40%,transparent); border-top-color:var(--bg)}
+.btn:disabled.loading{opacity:.8}
+.boot.in-main{margin:0; max-width:none; padding:0}
+.sk.blk{height:220px; border-radius:var(--r)}
+.auth-foot{gap:6px}
+.auth-foot .btn{color:var(--accent)}
+@media (prefers-reduced-motion:no-preference){.btn.loading::after{animation:spin .7s linear infinite}}
+@keyframes spin{to{transform:rotate(360deg)}}
