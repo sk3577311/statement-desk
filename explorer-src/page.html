@@ -5,39 +5,37 @@
 <style>
 /* Layout: passbook ledger. Upload desk on top, statement totals, then the amount-band ledger beside its chart, then the entries. */
 :root{
-  --bg:#eef2f4; --surface:#ffffff; --surface-2:#f5f8f9; --ink:#132029; --ink-2:#4a5b66; --ink-3:#7a8a94;
-  --line:#d6dee3; --line-2:#e6ecef;
-  --accent:#145c7a; --accent-ink:#ffffff; --accent-soft:#dcebf2;
-  --credit:#1d7a4e; --credit-soft:#dcf1e5; --debit:#b23b2e; --debit-soft:#f8e1dd;
-  --warn:#9a6200; --warn-soft:#fdf0d6; --ok:#1d7a4e; --ok-soft:#dcf1e5;
-  --band-0:#b9d6e3; --band-1:#82b6cd; --band-2:#4b92b3; --band-3:#246f92; --band-4:#0f4a66;
+  --bg:#fafafa; --surface:#ffffff; --surface-2:#f5f5f5; --ink:#0a0a0a; --ink-2:#555555; --ink-3:#8a8a8a;
+  --line:#e4e4e4; --line-2:#eeeeee;
+  --accent:#0070f3; --accent-ink:#ffffff; --accent-soft:#e8f2ff;
+  --credit:#0f7b4a; --credit-soft:#e3f6ec; --debit:#d92d20; --debit-soft:#fdeceb;
+  --warn:#9a5b00; --warn-soft:#fff3d9; --ok:#0f7b4a; --ok-soft:#e3f6ec;
+  --band-0:#cfe3ff; --band-1:#9cc7ff; --band-2:#5aa2ff; --band-3:#1f7aeb; --band-4:#0a4fb0;
   --f-display:"Sora", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   --f-body:"IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --f-mono:"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --r:10px; --r-sm:6px;
+  --r:12px; --r-sm:8px; --ease:cubic-bezier(.2,.7,.2,1); color-scheme:light;
 }
 @media (prefers-color-scheme: dark){:root:not([data-theme="light"]){
-  --bg:#0d151a; --surface:#142027; --surface-2:#18262e; --ink:#e3ecf0; --ink-2:#a8b8c1; --ink-3:#7a8d98;
-  --line:#2a3a44; --line-2:#22313a;
-  --accent:#5fb3d6; --accent-ink:#06202c; --accent-soft:#183847;
-  --credit:#5fcf95; --credit-soft:#16392a; --debit:#f08a7c; --debit-soft:#43231f;
-  --warn:#f2bb55; --warn-soft:#3d2f12; --ok:#5fcf95; --ok-soft:#16392a;
-  --band-0:#1e4a5e; --band-1:#2a6a86; --band-2:#3e8eb0; --band-3:#6db3d1; --band-4:#a9d6e9;
+  --bg:#000000; --surface:#0a0a0a; --surface-2:#111111; --ink:#ededed; --ink-2:#a1a1a1; --ink-3:#707070;
+  --line:#262626; --line-2:#1a1a1a; --accent:#3291ff; --accent-ink:#ffffff; --accent-soft:#0b2545;
+  --credit:#4ade80; --credit-soft:#0f2a1c; --debit:#ff6b60; --debit-soft:#2e1412;
+  --warn:#f5b14a; --warn-soft:#2e2108; --ok:#4ade80; --ok-soft:#0f2a1c;
+  --band-0:#12294a; --band-1:#1b4478; --band-2:#2a69b8; --band-3:#4f98f0; --band-4:#a9ceff;
   color-scheme:dark }}
 :root[data-theme="dark"]{
-  --bg:#0d151a; --surface:#142027; --surface-2:#18262e; --ink:#e3ecf0; --ink-2:#a8b8c1; --ink-3:#7a8d98;
-  --line:#2a3a44; --line-2:#22313a;
-  --accent:#5fb3d6; --accent-ink:#06202c; --accent-soft:#183847;
-  --credit:#5fcf95; --credit-soft:#16392a; --debit:#f08a7c; --debit-soft:#43231f;
-  --warn:#f2bb55; --warn-soft:#3d2f12; --ok:#5fcf95; --ok-soft:#16392a;
-  --band-0:#1e4a5e; --band-1:#2a6a86; --band-2:#3e8eb0; --band-3:#6db3d1; --band-4:#a9d6e9;
+  --bg:#000000; --surface:#0a0a0a; --surface-2:#111111; --ink:#ededed; --ink-2:#a1a1a1; --ink-3:#707070;
+  --line:#262626; --line-2:#1a1a1a; --accent:#3291ff; --accent-ink:#ffffff; --accent-soft:#0b2545;
+  --credit:#4ade80; --credit-soft:#0f2a1c; --debit:#ff6b60; --debit-soft:#2e1412;
+  --warn:#f5b14a; --warn-soft:#2e2108; --ok:#4ade80; --ok-soft:#0f2a1c;
+  --band-0:#12294a; --band-1:#1b4478; --band-2:#2a69b8; --band-3:#4f98f0; --band-4:#a9ceff;
   color-scheme:dark }
 
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{background:var(--bg); color:var(--ink); font-family:var(--f-body); font-size:14px; line-height:1.5; margin:0}
+body{background:var(--bg); color:var(--ink); font-family:var(--f-body); font-size:14px; line-height:1.5; margin:0; -webkit-font-smoothing:antialiased}
 .wrap{max-width:1240px; margin:0 auto; padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px)); padding-block:20px 48px; display:grid; gap:20px}
-h1,h2,h3{font-family:var(--f-display); margin:0; text-wrap:balance; letter-spacing:-0.01em}
+h1,h2,h3{font-family:var(--f-display); margin:0; text-wrap:balance; letter-spacing:-.025em}
 h1{font-size:1.55rem; font-weight:700}
 h2{font-size:1.05rem; font-weight:600}
 h3{font-size:.92rem; font-weight:600}
@@ -48,12 +46,18 @@ h3{font-size:.92rem; font-weight:600}
 button,select,input{font:inherit; color:inherit}
 :focus-visible{outline:2px solid var(--accent); outline-offset:2px}
 .btn{display:inline-flex; align-items:center; gap:8px; border:1px solid var(--line); background:var(--surface); border-radius:var(--r-sm); padding:8px 14px; cursor:pointer; font-weight:500; min-height:38px}
-.btn:hover:not(:disabled){border-color:var(--accent)}
+.btn{transition:background-color .15s, border-color .15s, transform .15s var(--ease)}
+.btn:hover:not(:disabled){border-color:var(--ink-3); background:var(--surface-2)}
+.btn:active:not(:disabled){transform:scale(.98)}
 .btn:disabled{opacity:.45; cursor:not-allowed}
-.btn.primary{background:var(--accent); color:var(--accent-ink); border-color:var(--accent); font-weight:600}
+.btn.primary{background:var(--ink); color:var(--bg); border-color:var(--ink); font-weight:600}
+.btn.primary:hover:not(:disabled){background:var(--ink); border-color:var(--ink); filter:brightness(1.15)}
 .btn.ghost{background:transparent}
 .btn.sm{padding:4px 10px; min-height:30px; font-size:.82rem}
-.panel{background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:18px; min-width:0}
+.panel{background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:20px; min-width:0}
+@media (prefers-reduced-motion:no-preference){.wrap > *{animation:view .4s var(--ease) both}.wrap > :nth-child(2){animation-delay:.05s}.wrap > :nth-child(3){animation-delay:.1s}@keyframes view{from{opacity:0; transform:translateY(8px)}}}
+.themebtn{display:inline-flex; align-items:center; justify-content:center; width:34px; height:34px; border:1px solid var(--line); border-radius:8px; background:var(--surface); color:var(--ink-2); cursor:pointer}
+.themebtn:hover{color:var(--ink); border-color:var(--ink-3)}
 .row{display:flex; gap:10px; align-items:center; flex-wrap:wrap}
 .spread{display:flex; gap:12px; align-items:center; justify-content:space-between; flex-wrap:wrap}
 
@@ -98,7 +102,7 @@ button,select,input{font:inherit; color:inherit}
 /* Overview tiles */
 .tiles{display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:1px; background:var(--line); border:1px solid var(--line); border-radius:var(--r); overflow:hidden}
 .tile{background:var(--surface); padding:14px 16px; display:grid; gap:4px; min-width:0}
-.tile .v{font-family:var(--f-mono); font-variant-numeric:tabular-nums; font-size:1.18rem; font-weight:500; overflow-wrap:anywhere}
+.tile .v{font-family:var(--f-mono); font-variant-numeric:tabular-nums; font-size:1.3rem; font-weight:500; letter-spacing:-.03em; overflow-wrap:anywhere}
 .tile .s{font-size:.74rem; color:var(--ink-3)}
 
 /* Controls */
@@ -106,7 +110,9 @@ button,select,input{font:inherit; color:inherit}
 .seg{display:inline-flex; border:1px solid var(--line); border-radius:var(--r-sm); overflow:hidden; background:var(--surface)}
 .seg button{border:0; background:transparent; padding:7px 14px; cursor:pointer; min-height:36px; border-right:1px solid var(--line)}
 .seg button:last-child{border-right:0}
-.seg button[aria-pressed="true"]{background:var(--accent); color:var(--accent-ink); font-weight:600}
+.seg button{transition:background-color .15s}
+.seg button:hover{background:var(--surface-2)}
+.seg button[aria-pressed="true"]{background:var(--ink); color:var(--bg); font-weight:600}
 .search{flex:1 1 220px; min-width:0}
 .search input{width:100%}
 .check{display:flex; gap:8px; align-items:center; font-size:.85rem; min-height:36px; cursor:pointer}
@@ -124,6 +130,7 @@ th,td{padding:8px 10px; text-align:left; border-bottom:1px solid var(--line-2); 
 th{font-size:.72rem; letter-spacing:.06em; text-transform:uppercase; color:var(--ink-3); font-weight:600; background:var(--surface-2); white-space:nowrap}
 td.r,th.r{text-align:right}
 tbody tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--surface-2)}
 .band-tbl{min-width:420px}
 .band-tbl tbody tr{cursor:pointer}
 .band-tbl tbody tr:hover{background:var(--surface-2)}
@@ -170,7 +177,7 @@ code{font-family:var(--f-mono); font-size:.85em; background:var(--surface-2); pa
       <h1>Bank Transaction Explorer</h1>
       <p class="sub small" style="margin:4px 0 0">Load a bank statement or your tracker, then click any amount band to see the entries behind it.</p>
     </div>
-    <div class="period" id="period" hidden></div>
+    <div class="row"><div class="period" id="period" hidden></div><button type="button" class="themebtn" id="theme-btn" aria-label="Toggle light and dark theme" title="Toggle theme">◐</button></div>
   </header>
 
   <section class="panel desk" id="desk" aria-labelledby="desk-h">

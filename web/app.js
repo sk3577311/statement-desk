@@ -16,6 +16,52 @@ const shiftMonth = (m, d) => { const [y, mo] = m.split('-').map(Number); const t
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 
 // Element builder. User data is only ever set as text, never parsed as HTML.
+try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+const isDark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+function toggleTheme(btn) { const t = isDark() ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.setItem('theme', t); } catch {} if (btn) btn.textContent = t === 'dark' ? 'Light theme' : 'Dark theme'; }
+
+// ---- Command palette (Cmd/Ctrl+K): jump to any page, client or workspace. Built from what is already on screen, so it respects permissions. ----
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
+function openPalette() {
+  if (!G.me?.user || document.querySelector('.pal')) return;
+  const items = [], prev = document.activeElement;
+  const add = (group, label, run, hint) => items.push({ group, label, run, hint: hint || '', key: (label + ' ' + (hint || '')).toLowerCase() });
+  document.querySelectorAll('.nav a').forEach(a => add('Go to', a.textContent, () => { location.hash = a.getAttribute('href').slice(1); }));
+  document.querySelectorAll('.rail-foot a').forEach(a => { const href = a.getAttribute('href'); add('Go to', href === '#/ops' ? 'Operator console' : 'My account', () => { location.hash = href.slice(1); }); });
+  const wid = (location.hash.match(/^#\/w\/([^/?]+)/) || [])[1];
+  if (G.books && G.books.wid === wid) G.books.list.forEach(b => add('Clients', b.name, () => go(`/w/${wid}/books/${b.id}`), b.contactEmail));
+  (G.me.workspaces || []).forEach(w => add('Workspaces', 'Switch to ' + w.name, () => go('/w/' + w.id)));
+  add('Actions', isDark() ? 'Switch to light theme' : 'Switch to dark theme', () => toggleTheme(document.querySelector('.theme-toggle')));
+  add('Actions', 'Sign out', () => [...document.querySelectorAll('.rail-foot button')].find(b => b.textContent === 'Sign out')?.click());
+  let sel = 0, shown = [];
+  const list = h('ul', { class: 'pal-list', role: 'listbox' });
+  const input = h('input', { class: 'pal-input', type: 'text', placeholder: 'Search pages, clients, workspaces…', 'aria-label': 'Command palette', autocomplete: 'off', spellcheck: 'false' });
+  const close = () => { wrap.remove(); prev?.focus?.(); };
+  const run = i => { const it = shown[i]; if (!it) return; close(); it.run(); };
+  const draw = () => {
+    const terms = input.value.toLowerCase().split(/\s+/).filter(Boolean);
+    shown = items.filter(it => terms.every(t => it.key.includes(t))).slice(0, 40);
+    sel = Math.min(sel, Math.max(shown.length - 1, 0));
+    let last = '';
+    list.replaceChildren(...(shown.length ? shown.flatMap((it, i) => {
+      const row = h('li', { class: 'pal-item' + (i === sel ? ' on' : ''), role: 'option', 'aria-selected': String(i === sel), onclick: () => run(i), onmousemove: () => { if (sel !== i) { sel = i; draw(); } } }, h('span', null, it.label), it.hint ? h('span', { class: 'tiny faint' }, it.hint) : null);
+      const head = it.group !== last ? h('li', { class: 'pal-group eyebrow', role: 'presentation' }, it.group) : null; last = it.group;
+      return [head, row];
+    }) : [h('li', { class: 'pal-empty' }, 'No matches')]));
+    list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
+  };
+  input.addEventListener('input', () => { sel = 0; draw(); });
+  const wrap = h('div', { class: 'dialog pal', onclick: e => { if (e.target === wrap) close(); }, onkeydown: e => {
+    if (e.key === 'Escape') close();
+    else if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, shown.length - 1); draw(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); draw(); }
+    else if (e.key === 'Enter') { e.preventDefault(); run(sel); }
+  } }, h('div', { class: 'panel palette', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Command palette' }, input, list, h('div', { class: 'pal-foot tiny faint' }, '↑↓ to move · Enter to open · Esc to close')));
+  document.body.append(wrap); draw(); input.focus();
+}
+addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); } });
+function toggleRail() { const s = document.querySelector('.shell'); if (!s) return; s.classList.toggle('collapsed'); try { localStorage.setItem('rail', s.classList.contains('collapsed') ? '1' : ''); } catch {} }
+
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs || {})) {
@@ -80,10 +126,13 @@ async function route() {
   const [p0, p1, p2, p3] = hash.split('?')[0].split('/').filter(Boolean);
   window.scrollTo(0, 0);
   let me;
-  try { me = await loadMe(); } catch (e) { root.replaceChildren(h('div', { class: 'auth' }, h('div', { class: 'auth-card panel' }, h('h2', null, 'Cannot reach the server'), h('p', { class: 'muted' }, e.message), h('button', { class: 'btn', onclick: route }, 'Try again')))); return; }
+  try { me = await loadMe(); } catch (e) {
+    if (hash === '/') { root.replaceChildren(pageHome()); return; }
+    root.replaceChildren(h('div', { class: 'auth' }, h('div', { class: 'auth-card panel' }, h('h2', null, 'Cannot reach the server'), h('p', { class: 'muted' }, e.message), h('button', { class: 'btn', onclick: route }, 'Try again')))); return;
+  }
   const pub = { login: pageLogin, signup: pageSignup, forgot: pageForgot, reset: pageReset, verify: pageVerify, invite: pageInvite, mfa: pageMfa };
   if (pub[p0]) return pub[p0](p1);
-  if (!me.user) { sessionStorage.setItem('after', hash); return go(me.mfaPending ? '/mfa' : '/login'); }
+  if (!me.user) { if (hash === '/') return root.replaceChildren(pageHome()); sessionStorage.setItem('after', hash); return go(me.mfaPending ? '/mfa' : '/login'); }
   const pendingInvite = sessionStorage.getItem('invite');
   if (pendingInvite) { sessionStorage.removeItem('invite'); return go('/invite/' + pendingInvite); }
   if (p0 === 'account') return shell(null, 'account', await pageAccount());
@@ -123,14 +172,17 @@ function shell(info, active, content) {
   );
   const pick = h('select', { class: 'ws-pick', 'aria-label': 'Workspace', onchange: e => go('/w/' + e.target.value) },
     me.workspaces.map(w => h('option', { value: w.id, selected: w.id === wid }, w.name)), !wid ? h('option', { value: '', selected: true, disabled: true }, 'Choose workspace') : null);
-  const rail = h('aside', { class: 'rail' }, brand(), me.workspaces.length ? pick : null, nav,
+  const rail = h('aside', { class: 'rail' }, h('div', { class: 'rail-top' }, brand(), h('button', { class: 'rail-collapse', type: 'button', 'aria-label': 'Collapse sidebar', title: 'Collapse sidebar', onclick: toggleRail }, '«')), me.workspaces.length ? pick : null,
+    h('button', { class: 'rail-search', type: 'button', onclick: openPalette }, h('span', null, 'Search…'), h('kbd', null, MOD + 'K')), nav,
     h('div', { class: 'rail-foot' },
       h('a', { href: '#/account', 'aria-current': active === 'account' ? 'page' : null }, me.user.name),
       me.user.operator ? h('a', { href: '#/ops' }, 'Operator console') : null,
+      h('button', { class: 'theme-toggle', onclick: e => toggleTheme(e.currentTarget) }, isDark() ? 'Light theme' : 'Dark theme'),
       h('button', { onclick: async () => { await api('POST', '/api/auth/logout', {}); G.me = null; G.csrf = ''; G.wsCache.clear(); go('/login'); } }, 'Sign out')));
   const banners = [];
   if (!me.user.mfa && info && ['owner', 'admin'].includes(info.role)) banners.push(h('div', { class: 'banner' }, h('span', { class: 'pill warn' }, 'Security'), 'You manage people and financial records. Turn on two-step sign-in.', h('a', { href: '#/account' }, 'Set it up')));
-  root.replaceChildren(h('div', { class: 'shell' }, rail, h('main', { class: 'main', id: 'main' }, banners, content)));
+  let collapsed = ''; try { collapsed = localStorage.getItem('rail'); } catch {}
+  root.replaceChildren(h('div', { class: 'shell' + (collapsed ? ' collapsed' : '') }, h('button', { class: 'rail-open', type: 'button', 'aria-label': 'Open sidebar', title: 'Open sidebar', onclick: toggleRail }, '☰'), rail, h('main', { class: 'main', id: 'main' }, banners, content)));
 }
 function pageNoWorkspace() {
   return h('div', { class: 'panel empty' }, h('h2', null, 'You are not in any workspace'), h('p', null, 'Ask your firm to invite you, or create your own by signing up with a different email.'));
@@ -244,6 +296,7 @@ async function pageBoard(info) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
   const month = /^\d{4}-\d{2}$/.test(q.get('m') || '') ? q.get('m') : thisMonth();
   const data = await api('GET', `/api/w/${wid}/books?month=${month}`);
+  G.books = { wid, list: data.books };
   let filter = q.get('s') || 'all', search = '';
   const counts = { awaiting: 0, received: 0, in_review: 0, done: 0 };
   data.books.forEach(b => counts[b.status]++);
@@ -263,6 +316,9 @@ async function pageBoard(info) {
   const statBar = h('div', { class: 'statbar', role: 'group', 'aria-label': 'Filter by status' },
     Object.keys(STATUS).map(k => h('button', { 'aria-pressed': String(filter === k), onclick: e => { filter = filter === k ? 'all' : k; [...statBar.children].forEach(x => x.setAttribute('aria-pressed', 'false')); if (filter !== 'all') e.currentTarget.setAttribute('aria-pressed', 'true'); render(); } },
       h('span', { class: 'small muted' }, h('span', { class: 'dot st-' + k }), STATUS[k]), h('span', { class: 'v' }, counts[k]))));
+  const ORDER = ['done', 'in_review', 'received', 'awaiting'];
+  const prog = h('div', { class: 'prog', role: 'img', 'aria-label': `${counts.done} of ${data.books.length} done` }, ORDER.map(k => h('span', { class: 'st-' + k, title: STATUS[k] + ': ' + counts[k], style: 'flex-grow:0' })));
+  requestAnimationFrame(() => [...prog.children].forEach((el, i) => { el.style.flexGrow = counts[ORDER[i]]; }));
   const usageNote = `${info.usage.books} of ${info.plan.books} ${info.plan.books === 1 ? n.one : n.many} on ${info.plan.name}`;
   const addBtn = info.permissions['books.create'] ? h('button', { class: 'btn primary', onclick: () => addBookDialog(info) }, `Add ${n.one}`) : null;
   render();
@@ -272,6 +328,7 @@ async function pageBoard(info) {
       h('div', { class: 'row' },
         h('div', { class: 'month-nav' }, h('a', { class: 'btn sm', href: `#/w/${wid}?m=${shiftMonth(month, -1)}`, 'aria-label': 'Previous month' }, '‹'), h('span', { class: 'label' }, monthLabel(month)), h('a', { class: 'btn sm', href: `#/w/${wid}?m=${shiftMonth(month, 1)}`, 'aria-label': 'Next month' }, '›')),
         addBtn)),
+    data.books.length ? h('div', { class: 'prog-wrap' }, prog, h('div', { class: 'small muted' }, `${counts.done} of ${data.books.length} done for ${monthLabel(month)}`)) : null,
     statBar,
     h('div', { class: 'row', style: 'margin-bottom:12px' }, h('input', { class: 'input', type: 'search', placeholder: `Search ${n.many} or staff`, 'aria-label': 'Search', style: 'max-width:340px', oninput: e => { search = e.target.value.trim().toLowerCase(); render(); } })),
     h('div', { class: 'tbl-wrap' }, h('table', { class: 'board' }, h('thead', null, h('tr', null, h('th', null, n.One), h('th', null, 'Assigned'), h('th', null, 'Status'), h('th', null, 'Updated'), h('th', null, ''))), tbody)));
@@ -561,6 +618,134 @@ function showCodes(codes) {
     h('div', { class: 'codes' }, codes.map(c => h('span', null, c)))), close => [
     h('button', { class: 'btn', onclick: () => download('recovery-codes.txt', codes.join('\n')) }, 'Download'),
     h('button', { class: 'btn primary', onclick: close }, 'I saved them')]);
+}
+
+function pageHome() {
+  const scroll = id => e => { e.preventDefault(); document.getElementById(id)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
+  const jump = (id, label, cls) => h('a', { href: '#/', class: cls, onclick: scroll(id) }, label);
+  const tick = h('span', { class: 'lp-tick', 'aria-hidden': 'true' }, '✓');
+  const NS = 'http://www.w3.org/2000/svg';
+  const ico = d => { const s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'); for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) s.setAttribute(k, v); p.setAttribute('d', d); s.append(p); return h('span', { class: 'lp-ico', 'aria-hidden': 'true' }, s); };
+  const row = (date, name, cat, amt, kind) => h('div', { class: 'lp-tr' }, h('span', { class: 'lp-d' }, date), h('span', { class: 'lp-m' }, name), h('span', { class: 'lp-c lp-c-' + kind }, cat), h('span', { class: 'lp-a' + (amt.startsWith('+') ? ' cr' : '') }, amt));
+  const feat = (i, t, p) => h('div', { class: 'lp-card' }, ico(i), h('h3', null, t), h('p', null, p));
+  const step = (n, t, p) => h('li', { class: 'lp-step' }, h('span', { class: 'lp-n' }, n), h('h3', null, t), h('p', null, p));
+  const plan = (name, price, blurb, items, featured) => h('div', { class: 'lp-plan' + (featured ? ' feat' : '') },
+    featured ? h('span', { class: 'lp-flag' }, 'Most popular') : null,
+    h('h3', null, name), h('p', { class: 'lp-pb' }, blurb),
+    h('div', { class: 'lp-price' }, price, h('span', null, price === '₹0' ? ' forever' : ' / month')),
+    h('ul', null, items.map(i => h('li', null, tick.cloneNode(true), i))),
+    h('a', { class: 'lp-btn ' + (featured ? 'solid' : 'line'), href: '#/signup' }, price === '₹0' ? 'Start free' : 'Get ' + name));
+  const faq = (q, a) => h('details', { class: 'lp-q' }, h('summary', null, q), h('p', null, a));
+
+  const page = h('div', { class: 'lp' },
+    h('header', { class: 'lp-nav' }, h('div', { class: 'lp-wrap lp-nav-in' },
+      h('a', { class: 'lp-brand', href: '#/' }, h('span', { class: 'lp-logo', 'aria-hidden': 'true' }), 'Statement Desk'),
+      h('nav', { class: 'lp-links', 'aria-label': 'Primary' }, jump('features', 'Features'), jump('how', 'How it works'), jump('pricing', 'Pricing'), jump('faq', 'FAQ')),
+      h('div', { class: 'lp-nav-cta' }, h('button', { class: 'lp-theme', type: 'button', 'aria-label': 'Toggle light and dark theme' }, ico('M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z'), ico('M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4')), h('a', { class: 'lp-link', href: '#/login' }, 'Sign in'), h('a', { class: 'lp-btn solid sm', href: '#/signup' }, 'Get started')))),
+    h('main', null,
+      h('section', { class: 'lp-hero' }, h('div', { class: 'lp-wrap' },
+        h('span', { class: 'lp-badge' }, h('i', null), 'Private by design: statements never leave your browser'),
+        h('h1', null, 'Monthly statement review, ', h('em', null, 'without the chasing.')),
+        h('p', { class: 'lp-sub' }, 'Track which clients have sent statements, review every transaction in your browser, and categorise with saved merchant rules. Built for accounting firms and individuals.'),
+        h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free'), jump('how', 'See how it works', 'lp-btn line lg')),
+        h('p', { class: 'lp-fine' }, 'Free plan available. No card needed.'),
+        h('div', { class: 'lp-shot', role: 'img', 'aria-label': 'Preview of the Statement Desk review screen with sample data' },
+          h('div', { class: 'lp-bar' }, h('i', null), h('i', null), h('i', null), h('span', null, 'statementdesk · March review')),
+          h('div', { class: 'lp-app' },
+            h('aside', null, h('b', null, 'Clients'), ...['Acme Traders', 'Bright Dental', 'Kapoor & Sons', 'Nova Studio'].map((n, i) => h('span', { class: i === 1 ? 'on' : '' }, n, h('em', { class: 'dot s' + i }))), h('b', { class: 'gap' }, 'This month'), h('span', null, '3 of 4 received')),
+            h('div', { class: 'lp-main' },
+              h('div', { class: 'lp-stats' }, [['Money in', '₹4,82,300', 'cr'], ['Money out', '₹3,16,940', ''], ['Uncategorised', '7', 'warn']].map(([a, b, c]) => h('div', null, h('small', null, a), h('strong', { class: c }, b)))),
+              h('div', { class: 'lp-table' },
+                row('02 Mar', 'Zomato Ltd', 'Meals', '−₹1,240', 'a'), row('03 Mar', 'Amazon Web Services', 'Software', '−₹8,615', 'b'),
+                row('05 Mar', 'Client payment · Acme', 'Income', '+₹92,000', 'c'), row('07 Mar', 'Indian Oil', 'Travel', '−₹3,150', 'd'),
+                row('09 Mar', 'Unknown merchant', 'Needs review', '−₹2,400', 'w')))))
+      )),
+      h('section', { class: 'lp-trust' }, h('div', { class: 'lp-wrap lp-trust-in' },
+        ['Statements parsed on your device', 'Two-step sign-in (TOTP)', 'Role-based access', 'Full audit trail'].map(t => h('span', null, tick.cloneNode(true), t)))),
+      h('section', { class: 'lp-sec', id: 'features' }, h('div', { class: 'lp-wrap' },
+        h('p', { class: 'lp-eyebrow' }, 'Features'), h('h2', null, 'Everything a month-end review needs'),
+        h('p', { class: 'lp-lead' }, 'One place to see who has sent what, what still needs a look, and what is done.'),
+        h('div', { class: 'lp-grid' },
+          feat('M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z', 'Statements stay with you', 'PDF, CSV and Excel files are read locally. Transactions, balances and descriptions are never sent to our servers.'),
+          feat('M3 12V4h8l10 10-8 8z M7.5 8.5h.01', 'Merchant rules that learn', 'Categorise a merchant once and every future statement follows. Only the rule is saved, never the transaction.'),
+          feat('M4 6h16M4 12h16M4 18h10', 'Client status board', 'See each client as awaiting, received, in review or done, month by month, so nothing slips.'),
+          feat('M16 20v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1 M9.5 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7 M21 20v-1a4 4 0 00-3-3.9 M16 4.1a3.5 3.5 0 010 6.8', 'Teams and roles', 'Invite staff as viewers, members or admins. Staff see only the client books assigned to them.'),
+          feat('M6 11h12v9H6z M8 11V8a4 4 0 018 0v3', 'Hardened sign-in', 'Two-step verification, recovery codes, session controls and rate limiting protect every account.'),
+          feat('M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6', 'Audit trail', 'Every change to members, books and rules is logged, so you can answer who did what and when.')))),
+      h('section', { class: 'lp-sec alt', id: 'how' }, h('div', { class: 'lp-wrap' },
+        h('p', { class: 'lp-eyebrow' }, 'How it works'), h('h2', null, 'From statement to done in three steps'),
+        h('ol', { class: 'lp-steps' },
+          step('1', 'Add your clients', 'Create a book for each client or account and assign it to a team member.'),
+          step('2', 'Open the statement', 'Drop in the file. It is parsed in your browser and the dashboard builds instantly.'),
+          step('3', 'Review and mark done', 'Apply your rules, fix the exceptions, then move the month to done.')))),
+      h('section', { class: 'lp-sec' }, h('div', { class: 'lp-wrap lp-split' },
+        h('div', null, h('p', { class: 'lp-eyebrow' }, 'Privacy'), h('h2', null, 'We cannot leak what we never receive'),
+          h('p', { class: 'lp-lead' }, 'Most tools upload your statements. Statement Desk does the reading on your own device, so the sensitive part never reaches a server.')),
+        h('div', { class: 'lp-two' },
+          h('div', { class: 'lp-box' }, h('h3', null, 'Stays in your browser'), h('ul', null, ['Transactions and amounts', 'Balances and descriptions', 'Reference numbers', 'The statement file itself'].map(t => h('li', null, t)))),
+          h('div', { class: 'lp-box' }, h('h3', null, 'Saved to your workspace'), h('ul', null, ['Merchant-name rules', 'Your own-account keywords', 'Client names and status', 'Counts and file types'].map(t => h('li', null, t))))))),
+      h('section', { class: 'lp-sec alt', id: 'pricing' }, h('div', { class: 'lp-wrap' },
+        h('p', { class: 'lp-eyebrow' }, 'Pricing'), h('h2', null, 'Simple plans that scale with your clients'),
+        h('p', { class: 'lp-lead' }, 'Start free. Upgrade when you add clients or teammates.'),
+        h('div', { class: 'lp-plans' },
+          plan('Free', '₹0', 'One book, one person.', ['1 client book', '1 seat', 'Merchant rules', 'In-browser review']),
+          plan('Pro', '₹499', 'For small teams and freelancers.', ['15 client books', '3 seats', 'Everything in Free', 'Audit trail'], true),
+          plan('Firm', '₹2,499', 'For growing accounting firms.', ['150 client books', '15 seats', 'Everything in Pro', 'Role-based access'])))),
+      h('section', { class: 'lp-sec', id: 'faq' }, h('div', { class: 'lp-wrap lp-faq' },
+        h('p', { class: 'lp-eyebrow' }, 'FAQ'), h('h2', null, 'Questions, answered'),
+        faq('Are my bank statements uploaded?', 'No. Files are read in your browser. Only merchant rules, own-account keywords, counts and file types are sent to the server.'),
+        faq('Which file types are supported?', 'PDF, CSV and Excel statements.'),
+        faq('Can I invite my team?', 'Yes. Pro includes 3 seats and Firm includes 15. Staff only see the books assigned to them.'),
+        faq('Can I change plans later?', 'Yes. Upgrade or cancel from your account at any time.'))),
+      h('section', { class: 'lp-final' }, h('div', { class: 'lp-wrap' },
+        h('h2', null, 'Make this month’s review the easy one'),
+        h('p', { class: 'lp-lead' }, 'Create a free workspace in under a minute.'),
+        h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free'), h('a', { class: 'lp-btn line lg', href: '#/login' }, 'Sign in'))))),
+    h('footer', { class: 'lp-foot' }, h('div', { class: 'lp-wrap lp-foot-in' },
+      h('span', null, '© ' + new Date().getFullYear() + ' Statement Desk'), h('span', null, 'Statements never leave your browser.'))));
+  lpInit(page);
+  return page;
+}
+
+// Landing page motion + theme. Transform/opacity only; one IntersectionObserver; honours reduced motion.
+function lpInit(page) {
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let theme; try { theme = localStorage.getItem('lpTheme'); } catch {}
+  page.dataset.theme = theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
+  page.querySelector('.lp-theme').addEventListener('click', () => {
+    page.dataset.theme = page.dataset.theme === 'light' ? 'dark' : 'light';
+    try { localStorage.setItem('lpTheme', page.dataset.theme); } catch {}
+  });
+  const nav = page.querySelector('.lp-nav');
+  const onScroll = () => { if (!page.isConnected) return removeEventListener('scroll', onScroll); nav.classList.toggle('stuck', scrollY > 8); };
+  addEventListener('scroll', onScroll, { passive: true });
+  page.addEventListener('pointermove', e => {
+    const c = e.target.closest?.('.lp-card,.lp-plan,.lp-box,.lp-step'); if (!c) return;
+    const b = c.getBoundingClientRect(); c.style.setProperty('--mx', e.clientX - b.left + 'px'); c.style.setProperty('--my', e.clientY - b.top + 'px');
+  }, { passive: true });
+  if (reduce) return;
+  const els = [...page.querySelectorAll('.lp-sec .lp-eyebrow,.lp-sec h2,.lp-sec .lp-lead,.lp-card,.lp-step,.lp-plan,.lp-box,.lp-q,.lp-trust-in span,.lp-final .lp-wrap > *')];
+  els.forEach(el => { el.classList.add('rv'); el.style.setProperty('--d', Math.min([...el.parentNode.children].indexOf(el), 6) * 70 + 'ms'); });
+  if ('IntersectionObserver' in window) {
+    const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -8% 0px' });
+    requestAnimationFrame(() => els.forEach(el => io.observe(el)));
+  } else els.forEach(el => el.classList.add('in'));
+  // Hero demo: rows stagger in, totals count up, then an uncategorised row gets sorted by a rule.
+  page.querySelectorAll('.lp-tr').forEach((r, i) => r.style.setProperty('--i', i));
+  const nums = [...page.querySelectorAll('.lp-stats strong')], goal = [482300, 316940, 7];
+  const show = (el, n, i) => { el.textContent = i < 2 ? '₹' + Math.round(n).toLocaleString('en-IN') : String(Math.round(n)); };
+  nums.forEach((el, i) => show(el, 0, i));
+  setTimeout(() => {
+    const t0 = performance.now();
+    const tick = t => { const p = Math.min((t - t0) / 1200, 1), k = 1 - Math.pow(1 - p, 3); nums.forEach((el, i) => show(el, goal[i] * k, i)); if (p < 1 && page.isConnected) requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }, 900);
+  setTimeout(() => {
+    if (!page.isConnected) return;
+    const chip = page.querySelector('.lp-c-w'); if (!chip) return;
+    chip.classList.replace('lp-c-w', 'lp-c-d'); chip.textContent = 'Travel';
+    nums[2].textContent = '6'; nums[2].classList.add('pop'); chip.previousElementSibling.textContent = 'Uber India';
+  }, 3600);
 }
 
 /* ================================================================ operator console */

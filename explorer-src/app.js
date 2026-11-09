@@ -914,6 +914,12 @@ function bind() {
   $('#rules-list').addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (!b) return; delete store.nameRules[b.dataset.del]; saveStore(); renderRules(); if (S.ds) { reclassify(S.ds); rerender(); } });
   renderRules();
 
+  // theme: remembered per browser, shared with the main app when hosted
+  try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+  $('#theme-btn')?.addEventListener('click', () => {
+    const d = document.documentElement, dark = d.dataset.theme ? d.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+    d.dataset.theme = dark ? 'light' : 'dark'; try { localStorage.setItem('theme', d.dataset.theme); } catch (e) {}
+  });
   // theme changes → recolour charts
   const recolor = () => { if (!S.ds) return; for (const k of Object.keys(charts)) { charts[k].destroy(); delete charts[k]; } renderBands(); renderInsights(); };
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', recolor);
