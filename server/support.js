@@ -80,7 +80,14 @@ const mailHtml = text => '<div style="font-family:system-ui,sans-serif;font-size
   text.split('\n').map(l => l.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])).replace(/(https?:\/\/\S+)/g, '<a href="$1">$1</a>')).join('<br>') + '</div>';
 // Email transports, in order: Resend or Brevo HTTP API (work on hosts that block SMTP ports, such as Render's free tier),
 // SMTP, then (outside production only) an in-memory outbox printed to the console.
+// A refused or failed send is logged with the provider's reason and shown to the user as a clear 502, not a generic 500.
 async function sendMail(to, subject, text) {
+  try { await deliver(to, subject, text); } catch (e) {
+    console.error(new Date().toISOString(), 'mail failed:', e.message);
+    throw httpError(502, 'We could not send the email just now. Try again in a few minutes.', 'mail_failed');
+  }
+}
+async function deliver(to, subject, text) {
   if (cfg.RESEND_API_KEY) {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST', headers: { authorization: `Bearer ${cfg.RESEND_API_KEY}`, 'content-type': 'application/json' },
