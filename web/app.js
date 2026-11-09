@@ -384,7 +384,7 @@ async function pageBoard(info) {
   render();
   return h('div', null,
     h('div', { class: 'page-head' },
-      h('div', null, h('div', { class: 'eyebrow' }, info.workspace.name), h('h1', null, `${n.Many} for ${monthLabel(month)}`), h('div', { class: 'small muted' }, usageNote)),
+      h('div', null, h('div', { class: 'eyebrow' }, info.workspace.name), h('h1', null, `${n.Many} for `, h('em', null, monthLabel(month))), h('div', { class: 'small muted' }, usageNote)),
       h('div', { class: 'row' },
         h('div', { class: 'month-nav' }, h('a', { class: 'btn sm', href: `#/w/${wid}?m=${shiftMonth(month, -1)}`, 'aria-label': 'Previous month' }, '‹'), h('span', { class: 'label' }, monthLabel(month)), h('a', { class: 'btn sm', href: `#/w/${wid}?m=${shiftMonth(month, 1)}`, 'aria-label': 'Next month' }, '›')),
         addBtn)),

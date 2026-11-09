@@ -12,14 +12,15 @@ const LIBS = { 'xlsx.full.min.js': 'node_modules/xlsx/dist/xlsx.full.min.js', 'c
   'pdf.min.mjs': 'node_modules/pdfjs-dist/legacy/build/pdf.min.mjs', 'pdf.worker.min.mjs': 'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs' };
 for (const [name, src] of Object.entries(LIBS)) cp(src, 'web/vendor/' + name);
 
-const FONTS = [['Sora', 600, '@fontsource/sora/files/sora-latin-600-normal.woff2'], ['Sora', 700, '@fontsource/sora/files/sora-latin-700-normal.woff2'],
-  ['IBM Plex Sans', 400, '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-400-normal.woff2'], ['IBM Plex Sans', 500, '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-500-normal.woff2'],
-  ['IBM Plex Sans', 600, '@fontsource/ibm-plex-sans/files/ibm-plex-sans-latin-600-normal.woff2'], ['IBM Plex Mono', 400, '@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2'],
-  ['IBM Plex Mono', 500, '@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2']];
+const BM = w => `@fontsource/bodoni-moda/files/bodoni-moda-latin-${w}.woff2`, TW = w => `@fontsource/titillium-web/files/titillium-web-latin-${w}-normal.woff2`;
+const FONTS = [['Bodoni Moda', 500, BM('500-normal')], ['Bodoni Moda', 600, BM('600-normal')], ['Bodoni Moda', 700, BM('700-normal')],
+  ['Bodoni Moda', 500, BM('500-italic'), 'italic'], ['Bodoni Moda', 600, BM('600-italic'), 'italic'],
+  ['Titillium Web', 400, TW(400)], ['Titillium Web', 600, TW(600)], ['Titillium Web', 700, TW(700)],
+  ['IBM Plex Mono', 400, '@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2'], ['IBM Plex Mono', 500, '@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2']];
 let fontsCss = '/* Self-hosted fonts (SIL Open Font License) so no third party sees your users. */\n';
-for (const [family, weight, src] of FONTS) {
+for (const [family, weight, src, style = 'normal'] of FONTS) {
   const file = path.basename(src); cp('node_modules/' + src, 'web/vendor/fonts/' + file);
-  fontsCss += `@font-face{font-family:"${family}";font-style:normal;font-weight:${weight};font-display:swap;src:url(/vendor/fonts/${file}) format("woff2")}\n`;
+  fontsCss += `@font-face{font-family:"${family}";font-style:${style};font-weight:${weight};font-display:swap;src:url(/vendor/fonts/${file}) format("woff2")}\n`;
 }
 wr('web/fonts.css', fontsCss);
 

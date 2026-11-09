@@ -774,7 +774,7 @@ function renderInsights() {
     vals = [...buckets.values()].map(v => v / PAISE);
   }
   const yMoney = { beginAtZero: true, ticks: { callback: v => compact(v * PAISE) }, grid: { color: grid } };
-  upsertChart('trend-chart', { type: 'bar', data: { labels, datasets: [{ data: vals, backgroundColor: debit, borderRadius: 3, maxBarThickness: 28 }] },
+  upsertChart('trend-chart', { type: 'bar', data: { labels, datasets: [{ data: vals, backgroundColor: debit, borderRadius: 0, maxBarThickness: 28 }] },
     options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { label: it => ' ' + money(Math.round(it.raw * PAISE)) } } }, scales: { y: yMoney, x: { grid: { display: false }, ticks: { maxRotation: 0, autoSkip: true, maxTicksLimit: 8 } } } } });
   // Credits vs debits by week
   const wk = new Map();
@@ -782,14 +782,14 @@ function renderInsights() {
   for (const t of set) { const k = weekKey(t.date).iso; const w = wk.get(k) || { cr: 0, dr: 0 }; w.cr += t.crP; w.dr += t.drP; wk.set(k, w); }
   const wl = [...wk.keys()].map(k => { const [y, m, d] = k.split('-').map(Number); return `${d} ${MON_LABEL[m - 1]}`; });
   upsertChart('cvd-chart', { type: 'bar', data: { labels: wl, datasets: [
-    { label: 'Credits', data: [...wk.values()].map(w => w.cr / PAISE), backgroundColor: credit, borderRadius: 3, maxBarThickness: 26 },
-    { label: 'Debits', data: [...wk.values()].map(w => w.dr / PAISE), backgroundColor: debit, borderRadius: 3, maxBarThickness: 26 }] },
+    { label: 'Credits', data: [...wk.values()].map(w => w.cr / PAISE), backgroundColor: credit, borderRadius: 0, maxBarThickness: 26 },
+    { label: 'Debits', data: [...wk.values()].map(w => w.dr / PAISE), backgroundColor: debit, borderRadius: 0, maxBarThickness: 26 }] },
     options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { position: 'bottom', labels: { boxWidth: 10 } }, tooltip: { callbacks: { title: it => 'Week of ' + it[0].label, label: it => ` ${it.dataset.label}: ${money(Math.round(it.raw * PAISE))}` } } }, scales: { y: yMoney, x: { grid: { display: false } } } } });
   // Top names by debit
   const byName = new Map();
   for (const t of set) if (isSpend(t)) { const k = t.name; const v = byName.get(k) || { p: 0, n: 0 }; v.p += t.drP; v.n++; byName.set(k, v); }
   const top = [...byName.entries()].sort((a, b) => b[1].p - a[1].p).slice(0, 10);
-  const topChart = upsertChart('top-chart', { type: 'bar', data: { labels: top.map(e => e[0].length > 22 ? e[0].slice(0, 21) + '…' : e[0]), datasets: [{ data: top.map(e => e[1].p / PAISE), backgroundColor: accent, borderRadius: 3, maxBarThickness: 22 }] },
+  const topChart = upsertChart('top-chart', { type: 'bar', data: { labels: top.map(e => e[0].length > 22 ? e[0].slice(0, 21) + '…' : e[0]), datasets: [{ data: top.map(e => e[1].p / PAISE), backgroundColor: accent, borderRadius: 0, maxBarThickness: 22 }] },
     options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false }, tooltip: { callbacks: { title: it => top[it[0].dataIndex][0], label: it => ` ${money(top[it.dataIndex][1].p)} across ${top[it.dataIndex][1].n} payment${top[it.dataIndex][1].n === 1 ? '' : 's'}` } } },
       scales: { x: yMoney, y: { grid: { display: false } } },
       onClick: (e) => { const pts = charts['top-chart'].getElementsAtEventForMode(e, 'index', { intersect: false }, true); if (pts.length) { const n = charts['top-chart'].$names[pts[0].index]; S.q = n; $('#q').value = n; S.page = 0; renderBands(); renderTable(); renderInsights(); renderTypeTable(); $('#tx-h').scrollIntoView({ behavior: 'smooth', block: 'start' }); } },
