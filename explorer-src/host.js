@@ -44,9 +44,10 @@
     const help = document.querySelector('details.help'); if (help) help.remove();
     const rulesP = document.querySelector('#settings .rules-list')?.previousElementSibling;
     if (rulesP) rulesP.textContent = 'Rules are saved to this book and shared with everyone who can open it. They apply to every future statement you load here. Statements themselves are never uploaded.';
-    const privacy = document.querySelector('.privacy'); if (privacy) privacy.textContent = 'Statements are read inside your browser and never uploaded. Only merchant rules are saved to this book.';
+    const privacy = document.querySelector('.privacy'); if (privacy) privacy.textContent = 'Statements are read inside your browser and never uploaded. The last one stays in this browser until you press Reset or sign out.';
   }
   window.BTE_HOST = {
+    key: `${wid}/${bid}`, // where this browser keeps the book's last statement (IndexedDB, never sent)
     async load() {
       if (!wid || !bid) throw new Error('This link is missing the book. Open it from the book page.');
       const me = await api('GET', '/api/me');

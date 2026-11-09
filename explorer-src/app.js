@@ -894,14 +894,31 @@ function loadDataset(ds, sample = false) {
   renderAll();
 }
 
-async function processSelected() {
+// Hosted only: the last statement per book stays in this browser (IndexedDB) so it reopens after navigating away.
+// It is never sent to the server; Reset or signing out deletes it.
+const kept = {
+  run(mode, fn) {
+    return new Promise((ok, no) => {
+      const r = indexedDB.open('sd-statements', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('files');
+      r.onerror = () => no(r.error);
+      r.onsuccess = () => { const db = r.result, t = db.transaction('files', mode), q = fn(t.objectStore('files')); t.oncomplete = () => { db.close(); ok(q.result); }; t.onerror = () => { db.close(); no(t.error); }; };
+    });
+  },
+  get: k => kept.run('readonly', s => s.get(k)),
+  put: (k, v) => kept.run('readwrite', s => s.put(v, k)),
+  del: k => kept.run('readwrite', s => s.delete(k)),
+};
+
+async function processSelected(opts) {
+  const restored = opts?.restored === true;
   const file = S.file;
   if (!file) { setStatus('err', '<b>No file selected.</b> Click Choose file first.'); return; }
   const btn = $('#process'); btn.disabled = true;
   setStatus('busy', `Processing <b>${esc(file.name)}</b>…`);
   await new Promise(r => setTimeout(r, 30)); // let the spinner paint
   try {
-    const ds = await readFile(file, { password: $('#pdf-pw').value, sheet: $('#sheet').dataset.forFile === fileSig(file) ? $('#sheet').value : null });
+    const ds = await readFile(file, { password: $('#pdf-pw').value, sheet: restored ? opts.sheet || null : $('#sheet').dataset.forFile === fileSig(file) ? $('#sheet').value : null });
     $('#pw-field').hidden = true;
     loadDataset(ds, false);
     const sf = $('#sheet-field'), sel = $('#sheet');
@@ -913,8 +930,9 @@ async function processSelected() {
     }
     const warn = (ds.breaks || ds.issues.skipped.length || (ds.opening != null && ds.closing != null && ds.closing !== ds.opening + ds.txns.reduce((s, t) => s + t.crP - t.drP, 0))) ? ' Some checks need your attention; see the notes below.' : '';
     const ext = (file.name.match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase();
-    host()?.log('statement_opened', ds.txns.length, ['xlsx', 'xls', 'csv', 'pdf'].includes(ext) ? ext : 'other', ds.txns.length ? ds.txns[ds.txns.length - 1].date.iso.slice(0, 7) : undefined);
-    setStatus('ok', `<b>Imported ${ds.txns.length.toLocaleString('en-IN')} transactions</b> from ${esc(file.name)}${ds.sheet && ds.sheets.length > 1 ? ` (sheet “${esc(ds.sheet)}”)` : ''}.${warn}`);
+    if (!restored) host()?.log('statement_opened', ds.txns.length, ['xlsx', 'xls', 'csv', 'pdf'].includes(ext) ? ext : 'other', ds.txns.length ? ds.txns[ds.txns.length - 1].date.iso.slice(0, 7) : undefined);
+    if (host()) kept.put(host().key, { file, sheet: ds.sheet || null }).catch(() => {});
+    setStatus('ok', `<b>${restored ? 'Reopened' : 'Imported'} ${ds.txns.length.toLocaleString('en-IN')} transactions</b> from ${esc(file.name)}${ds.sheet && ds.sheets.length > 1 ? ` (sheet “${esc(ds.sheet)}”)` : ''}.${restored ? ' Kept in this browser only; Reset removes it.' : ''}${warn}`);
   } catch (e) {
     console.error(e);
     if (e.needPassword) { $('#pw-field').hidden = false; $('#pdf-pw').focus(); }
@@ -936,6 +954,7 @@ function resetAll() {
   $('#file').value = ''; selectFile(null);
   $('#sheet').innerHTML = ''; delete $('#sheet').dataset.forFile; $('#sheet-field').hidden = true;
   S.ds = null; S.sample = false;
+  if (host()) kept.del(host().key).catch(() => {});
   for (const k of Object.keys(charts)) { charts[k].destroy(); delete charts[k]; }
   $('#dash').hidden = true; $('#sample-banner').hidden = true; $('#period').hidden = true;
   resetFilters();
@@ -1061,6 +1080,8 @@ async function boot() {
       READONLY = !r.canEdit;
       $('#self-kw').value = store.selfKw; renderRules();
       if (READONLY) { $$('#settings input, #settings button').forEach(e => { e.disabled = true; }); }
+      const k = await kept.get(host().key).catch(() => null);
+      if (k?.file && !S.file) { selectFile(k.file); await processSelected({ restored: true, sheet: k.sheet }); }
     } catch (e) { setStatus('err', `<b>Could not load this book.</b> ${esc(e.message || String(e))}`); $('#process').disabled = true; $('#file').disabled = true; }
     return;
   }

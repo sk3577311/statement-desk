@@ -64,7 +64,7 @@ function openPalette() {
   document.body.append(wrap); draw(); input.focus();
 }
 addEventListener('keydown', e => { if (!(e.metaKey || e.ctrlKey)) return; if (e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); } else if (e.key === '\\') { e.preventDefault(); togglePin(); } });
-async function signOut() { await api('POST', '/api/auth/logout', {}); G.me = null; G.csrf = ''; G.wsCache.clear(); go('/login'); }
+async function signOut() { await api('POST', '/api/auth/logout', {}); try { indexedDB.deleteDatabase('sd-statements'); } catch {} G.me = null; G.csrf = ''; G.wsCache.clear(); go('/login'); }
 function togglePin() {
   const sh = document.querySelector('.shell'); if (!sh) return;
   const on = sh.classList.toggle('pinned');
@@ -150,7 +150,10 @@ function skeleton() {
   const body = !sub ? [cards(4), rows(5)] : sub === 'books' ? [cards(4), card('label', 'blk')] : sub === 'team' || sub === 'activity' ? [rows(6)] : sub === 'billing' ? [cards(3), form] : [form];
   return h('div', { class: 'boot in-main', role: 'status', 'aria-label': 'Loading' }, h('div', { class: 'sk-head' }, i('eyebrow'), i('title')), body);
 }
-async function route() {
+// One route at a time: a slow earlier page must not finish after (and draw over) the page the user moved to.
+let routing = Promise.resolve();
+function route() { return (routing = routing.then(routeOnce, routeOnce)); }
+async function routeOnce() {
   document.querySelectorAll('.sheet-wrap,.dialog,.pal').forEach(x => x.remove());
   const m = document.getElementById('main');
   if (m && location.hash.startsWith('#/w/')) m.replaceChildren(skeleton());
