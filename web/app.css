@@ -587,3 +587,6 @@ h1{font-size:1.4rem}
 .statbar .v{font-family:var(--f-body); font-size:1.75rem; font-weight:600; line-height:1.1; letter-spacing:-.01em; color:var(--ink)}
 .dk,.nav a{font-size:.9rem}
 td{font-size:.875rem}
+/* Inter's figures are already fixed-width (tabular-nums on body), so numbers don't need the monospace face */
+.num,.price,.month-nav .label,.lp-stats strong,.lp-a{font-family:var(--f-body)}
+.price{font-size:1.6rem; font-weight:700; letter-spacing:-.025em}

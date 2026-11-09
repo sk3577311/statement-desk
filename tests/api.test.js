@@ -321,6 +321,12 @@ test('cancelling moves the workspace to cancelled, Free once the period ends', a
   assert.equal(b.status, 'cancelled');
   assert.equal(b.plan.id, 'pro', 'paid period still running');
   assert.equal((await c.post(`/api/w/${c.ws}/billing/cancel`, {})).status, 409, 'nothing left to cancel');
+  // resume: new subscription continues after the paid period
+  const again = (await c.post(`/api/w/${c.ws}/billing/checkout`, { plan: 'pro' })).data.subscriptionId;
+  assert.equal((await c.post(`/api/w/${c.ws}/billing/verify`, { razorpay_payment_id: 'pay_y', razorpay_subscription_id: again, razorpay_signature: 'dev' })).status, 200);
+  const r = (await c.get(`/api/w/${c.ws}/billing`)).data;
+  assert.equal(r.status, 'active');
+  assert.ok(r.currentPeriodEnd > b.currentPeriodEnd, 'resumed period starts after the one already paid');
 });
 
 test('operator console requires listed email and MFA, hides client data', async () => {

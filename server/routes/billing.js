@@ -62,13 +62,15 @@ module.exports = function billingRoutes(db, auth) {
     if (m === 'off') throw httpError(503, 'Payments are not set up yet.', 'billing_off');
     if (['active', 'authenticated', 'pending'].includes(req.ws.sub_status) && req.ws.plan === plan) throw httpError(409, `You are already on ${PLANS[plan].name}.`, 'same_plan');
     if (['active', 'authenticated', 'pending'].includes(req.ws.sub_status)) throw httpError(409, 'Cancel the current subscription before switching plans.', 'has_subscription');
+    // Resuming the plan you cancelled: the new subscription starts when the already-paid period ends, so nothing is charged twice.
+    const now = Math.floor(Date.now() / 1000), resumeAt = req.ws.sub_status === 'cancelled' && req.ws.plan === plan && req.ws.current_period_end > now + 60 ? Number(req.ws.current_period_end) : null;
     if (m === 'dev') {
       const id = 'sub_dev_' + crypto.randomBytes(6).toString('hex');
       await db.prepare('UPDATE workspaces SET razorpay_sub_id = ?, pending_plan = ?, sub_status = ? WHERE id = ?').run(id, plan, 'created', req.ws.id);
       await audit(db, req, 'billing.checkout_started', { meta: { plan, mode: m } });
       return res.json({ mode: m, subscriptionId: id });
     }
-    const sub = await razorpay('POST', '/subscriptions', { plan_id: RZ.plans[plan], total_count: RZ.totalCount, customer_notify: true, notes: { workspace_id: req.ws.id, plan } });
+    const sub = await razorpay('POST', '/subscriptions', { plan_id: RZ.plans[plan], total_count: RZ.totalCount, customer_notify: true, notes: { workspace_id: req.ws.id, plan }, ...(resumeAt && { start_at: resumeAt }) });
     await db.prepare('UPDATE workspaces SET razorpay_sub_id = ?, pending_plan = ?, sub_status = ? WHERE id = ?').run(sub.id, plan, sub.status, req.ws.id);
     await audit(db, req, 'billing.checkout_started', { meta: { plan, mode: m } });
     res.json({ mode: m, subscriptionId: sub.id, keyId: RZ.keyId, name: cfg.APP_NAME, description: `${PLANS[plan].name} plan`, prefill: { name: req.user.name, email: req.user.email } });
@@ -86,7 +88,7 @@ module.exports = function billingRoutes(db, auth) {
       if (b.razorpay_signature !== 'dev') throw httpError(400, 'Payment could not be verified.', 'bad_signature');
     } else throw httpError(503, 'Payments are not set up yet.', 'billing_off');
     await applySubscription(db, { id: b.razorpay_subscription_id, status: 'authenticated', current_end: null }, 'checkout');
-    if (m === 'dev') await db.prepare('UPDATE workspaces SET sub_status = ?, current_period_end = ? WHERE id = ?').run('active', Math.floor(Date.now() / 1000) + 30 * 86400, req.ws.id);
+    if (m === 'dev') await db.prepare('UPDATE workspaces SET sub_status = ?, current_period_end = ? WHERE id = ?').run('active', Math.max(Math.floor(Date.now() / 1000), Number(req.ws.current_period_end) || 0) + 30 * 86400, req.ws.id);
     await db.prepare('UPDATE workspaces SET pending_plan = NULL WHERE id = ?').run(req.ws.id);
     res.json({ ok: true });
   });

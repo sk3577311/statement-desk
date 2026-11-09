@@ -556,6 +556,10 @@ async function pageBilling(info) {
       const btn = h('button', { class: 'btn primary block' }, `Upgrade to ${p.name}`);
       btn.addEventListener('click', busy(btn, () => checkout(wid, p, b)));
       action = btn;
+    } else if (b.canManage && current && p.id !== 'free' && b.status === 'cancelled' && b.mode !== 'off') {
+      const btn = h('button', { class: 'btn primary block' }, `Resume ${p.name}`);
+      btn.addEventListener('click', busy(btn, () => checkout(wid, p, b)));
+      action = h('div', { class: 'stack', style: 'gap:6px' }, btn, h('p', { class: 'small muted', style: 'margin:0' }, `No charge until ${fmtDay(b.currentPeriodEnd * 1000)}.`));
     }
     return h('div', { class: 'panel plan' + (current ? ' current' : '') }, h('div', { class: 'spread' }, h('h2', null, p.name), current ? h('span', { class: 'pill' }, 'Current') : null),
       h('div', null, h('span', { class: 'price' }, p.priceInr ? inr(p.priceInr) : '₹0'), h('span', { class: 'small muted' }, p.priceInr ? ' / month' : '')), h('p', { class: 'small muted', style: 'margin:0' }, p.blurb), action);
