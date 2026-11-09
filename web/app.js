@@ -27,12 +27,12 @@ function openPalette() {
   const items = [], prev = document.activeElement;
   const add = (group, label, run, hint) => items.push({ group, label, run, hint: hint || '', key: (label + ' ' + (hint || '')).toLowerCase() });
   document.querySelectorAll('.nav a').forEach(a => add('Go to', a.textContent, () => { location.hash = a.getAttribute('href').slice(1); }));
-  document.querySelectorAll('.rail-foot a').forEach(a => { const href = a.getAttribute('href'); add('Go to', href === '#/ops' ? 'Operator console' : 'My account', () => { location.hash = href.slice(1); }); });
+  add('Go to', 'My account', () => { location.hash = '/account'; }); if (G.me?.user?.operator) add('Go to', 'Operator console', () => { location.hash = '/ops'; });
   const wid = (location.hash.match(/^#\/w\/([^/?]+)/) || [])[1];
   if (G.books && G.books.wid === wid) G.books.list.forEach(b => add('Clients', b.name, () => go(`/w/${wid}/books/${b.id}`), b.contactEmail));
   (G.me.workspaces || []).forEach(w => add('Workspaces', 'Switch to ' + w.name, () => go('/w/' + w.id)));
   add('Actions', isDark() ? 'Switch to light theme' : 'Switch to dark theme', () => toggleTheme(document.querySelector('.theme-toggle')));
-  add('Actions', 'Sign out', () => [...document.querySelectorAll('.rail-foot button')].find(b => b.textContent === 'Sign out')?.click());
+  add('Actions', 'Sign out', signOut);
   let sel = 0, shown = [];
   const list = h('ul', { class: 'pal-list', role: 'listbox' });
   const input = h('input', { class: 'pal-input', type: 'text', placeholder: 'Search pages, clients, workspaces…', 'aria-label': 'Command palette', autocomplete: 'off', spellcheck: 'false' });
@@ -60,6 +60,7 @@ function openPalette() {
   document.body.append(wrap); draw(); input.focus();
 }
 addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); } });
+async function signOut() { await api('POST', '/api/auth/logout', {}); G.me = null; G.csrf = ''; G.wsCache.clear(); go('/login'); }
 function toggleRail() { const s = document.querySelector('.shell'); if (!s) return; s.classList.toggle('collapsed'); try { localStorage.setItem('rail', s.classList.contains('collapsed') ? '1' : ''); } catch {} }
 
 function h(tag, attrs, ...kids) {
@@ -131,6 +132,7 @@ const barStart = () => { barN++; bar.className = 'topbar on'; };
 const barDone = () => { if (--barN > 0) return; bar.className = 'topbar end'; setTimeout(() => { if (!barN) bar.className = 'topbar'; }, 300); };
 const skeleton = () => h('div', { class: 'boot in-main', role: 'status', 'aria-label': 'Loading' }, h('i', { class: 'sk' }), h('i', { class: 'sk w2' }), h('i', { class: 'sk w3' }), h('i', { class: 'sk blk' }));
 async function route() {
+  document.querySelectorAll('.sheet-wrap,.dialog,.pal').forEach(x => x.remove());
   const m = document.getElementById('main');
   if (m && location.hash.startsWith('#/w/')) m.replaceChildren(skeleton());
   await routeInner();
@@ -172,31 +174,65 @@ function afterLogin() { const a = sessionStorage.getItem('after'); sessionStorag
 
 /* ================================================================ shell */
 function brand(small) { return h('div', { class: 'brand' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, '₹'), small ? null : G.appName); }
+const ICONS = {
+  home: 'M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z',
+  board: 'M3 3h7v9H3z M14 3h7v5h-7z M14 12h7v9h-7z M3 16h7v5H3z',
+  team: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75',
+  billing: 'M2 5h20v14H2z M2 10h20',
+  activity: 'M22 12h-4l-3 9L9 3l-3 9H2',
+  settings: 'M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6',
+  search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3',
+  more: 'M5 12h.01 M12 12h.01 M19 12h.01',
+};
+function icon(name) {
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
+  for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': name === 'more' ? '3' : '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) svg.setAttribute(k, v);
+  p.setAttribute('d', ICONS[name]); svg.append(p); return svg;
+}
+const initials = t => (String(t || '?').replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).slice(0, 2).map(w => w[0]).join('') || '?').toUpperCase();
+function openMenu(info, active) {
+  const me = G.me, prev = document.activeElement;
+  const close = () => { wrap.remove(); prev?.focus?.(); };
+  const item = (label, fn, cls) => h('button', { class: 'mi ' + (cls || ''), type: 'button', onclick: () => { close(); fn(); } }, label);
+  const mobileNav = [...document.querySelectorAll('.dock .nav a')].map(a => item(a.textContent, () => { location.hash = a.getAttribute('href').slice(1); }, 'mob-only' + (a.getAttribute('aria-current') ? ' on' : '')));
+  const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Menu' },
+    h('div', { class: 'sheet-who' }, h('span', { class: 'av' }, initials(me.user.name)), h('div', null, h('b', null, me.user.name), h('small', null, me.user.email || ''))),
+    me.workspaces.length ? h('div', { class: 'sheet-h' }, 'Workspace') : null,
+    me.workspaces.map(w => h('button', { class: 'mi ws' + (w.id === info?.workspace.id ? ' on' : ''), type: 'button', onclick: () => { close(); go('/w/' + w.id); } }, h('span', { class: 'av sm' }, initials(w.name)), w.name)),
+    mobileNav.length ? h('div', { class: 'sheet-h mob-only' }, 'Go to') : null, mobileNav,
+    h('div', { class: 'sheet-h' }, 'You'),
+    item('My account', () => go('/account'), active === 'account' ? 'on' : ''),
+    me.user.operator ? item('Operator console', () => go('/ops')) : null,
+    item('Search', openPalette),
+    item(isDark() ? 'Light theme' : 'Dark theme', () => toggleTheme()),
+    item('Sign out', signOut, 'danger'));
+  const wrap = h('div', { class: 'sheet-wrap', onclick: e => { if (e.target === wrap) close(); }, onkeydown: e => { if (e.key === 'Escape') close(); } }, sheet);
+  document.body.append(wrap); sheet.querySelector('.mi')?.focus();
+}
 function shell(info, active, content) {
   const me = G.me;
   const wid = info?.workspace.id;
   const n = info ? nouns(info.workspace) : null;
-  const link = (key, href, label) => h('a', { href: '#' + href, 'aria-current': active === key ? 'page' : null }, label);
+  const link = (key, href, label) => h('a', { href: '#' + href, 'aria-current': active === key ? 'page' : null, title: label }, icon(key), h('span', { class: 'lbl' }, label));
   const nav = h('nav', { class: 'nav', 'aria-label': 'Sections' },
-    info && link('board', `/w/${wid}`, n.Many),
+    info ? link('board', `/w/${wid}`, n.Many) : link('home', '/', 'Home'),
     info && (info.workspace.kind === 'firm' || info.plan.seats > 1) && link('team', `/w/${wid}/team`, 'Team'),
-    info?.permissions['billing.read'] && link('billing', `/w/${wid}/billing`, 'Plan & billing'),
+    info?.permissions['billing.read'] && link('billing', `/w/${wid}/billing`, 'Billing'),
     info?.permissions['audit.read'] && link('activity', `/w/${wid}/activity`, 'Activity'),
     info?.permissions['workspace.update'] && link('settings', `/w/${wid}/settings`, 'Settings'),
   );
-  const pick = h('select', { class: 'ws-pick', 'aria-label': 'Workspace', onchange: e => go('/w/' + e.target.value) },
-    me.workspaces.map(w => h('option', { value: w.id, selected: w.id === wid }, w.name)), !wid ? h('option', { value: '', selected: true, disabled: true }, 'Choose workspace') : null);
-  const rail = h('aside', { class: 'rail' }, h('div', { class: 'rail-top' }, brand(), h('button', { class: 'rail-collapse', type: 'button', 'aria-label': 'Collapse sidebar', title: 'Collapse sidebar', onclick: toggleRail }, '«')), me.workspaces.length ? pick : null,
-    h('button', { class: 'rail-search', type: 'button', onclick: openPalette }, h('span', null, 'Search…'), h('kbd', null, MOD + 'K')), nav,
-    h('div', { class: 'rail-foot' },
-      h('a', { href: '#/account', 'aria-current': active === 'account' ? 'page' : null }, me.user.name),
-      me.user.operator ? h('a', { href: '#/ops' }, 'Operator console') : null,
-      h('button', { class: 'theme-toggle', onclick: e => toggleTheme(e.currentTarget) }, isDark() ? 'Light theme' : 'Dark theme'),
-      h('button', { onclick: async () => { await api('POST', '/api/auth/logout', {}); G.me = null; G.csrf = ''; G.wsCache.clear(); go('/login'); } }, 'Sign out')));
+  const menuBtn = (cls, kids, label) => h('button', { class: 'dk ' + cls, type: 'button', 'aria-label': label, title: label, onclick: () => openMenu(info, active) }, kids);
+  const dock = h('aside', { class: 'dock' }, h('div', { class: 'dock-in' },
+    h('a', { class: 'dk logo', href: '#/', 'aria-label': G.appName, title: G.appName }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, '₹'), h('span', { class: 'lbl' }, G.appName)),
+    me.workspaces.length ? menuBtn('wsb', [h('span', { class: 'av sm' }, initials(info?.workspace.name || '+')), h('span', { class: 'lbl' }, info?.workspace.name || 'Choose workspace')], 'Switch workspace') : null,
+    nav,
+    h('div', { class: 'dock-end' },
+      h('button', { class: 'dk', type: 'button', 'aria-label': 'Search', title: 'Search', onclick: openPalette }, icon('search'), h('span', { class: 'lbl' }, 'Search'), h('kbd', null, MOD + 'K')),
+      menuBtn('me', [h('span', { class: 'av sm' }, initials(me.user.name)), h('span', { class: 'lbl' }, me.user.name)], 'Menu'),
+      menuBtn('more', [icon('more'), h('span', { class: 'lbl' }, 'More')], 'More'))));
   const banners = [];
   if (!me.user.mfa && info && ['owner', 'admin'].includes(info.role)) banners.push(h('div', { class: 'banner' }, h('span', { class: 'pill warn' }, 'Security'), 'You manage people and financial records. Turn on two-step sign-in.', h('a', { href: '#/account' }, 'Set it up')));
-  let collapsed = ''; try { collapsed = localStorage.getItem('rail'); } catch {}
-  root.replaceChildren(h('div', { class: 'shell' + (collapsed ? ' collapsed' : '') }, h('button', { class: 'rail-open', type: 'button', 'aria-label': 'Open sidebar', title: 'Open sidebar', onclick: toggleRail }, '☰'), rail, h('main', { class: 'main', id: 'main' }, banners, content)));
+  root.replaceChildren(h('div', { class: 'shell' }, dock, h('main', { class: 'main', id: 'main' }, banners, content)));
 }
 function pageNoWorkspace() {
   return h('div', { class: 'panel empty' }, h('h2', null, 'You are not in any workspace'), h('p', null, 'Ask your firm to invite you, or create your own by signing up with a different email.'));
