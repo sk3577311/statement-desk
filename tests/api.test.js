@@ -291,8 +291,8 @@ test('plan limits enforced on the server', async () => {
 test('Razorpay webhook: signature required, duplicates ignored, stale events ignored', async () => {
   const c = await account('hook@example.com');
   const subId = (await c.post(`/api/w/${c.ws}/billing/checkout`, { plan: 'pro' })).data.subscriptionId;
-  const send = async (event, status, createdAt, { sig, id = crypto.randomUUID() } = {}) => {
-    const body = JSON.stringify({ event, created_at: createdAt, payload: { subscription: { entity: { id: subId, status, current_end: createdAt + 30 * 86400, notes: [] } } } });
+  const send = async (event, status, createdAt, { sig, id = crypto.randomUUID(), end = createdAt + 30 * 86400 } = {}) => {
+    const body = JSON.stringify({ event, created_at: createdAt, payload: { subscription: { entity: { id: subId, status, current_end: end, notes: [] } } } });
     const s = sig ?? crypto.createHmac('sha256', WEBHOOK_SECRET).update(body).digest('hex');
     return fetch(BASE + '/api/billing/webhook', { method: 'POST', headers: { 'content-type': 'application/json', 'x-razorpay-signature': s, 'x-razorpay-event-id': id }, body });
   };
@@ -305,6 +305,22 @@ test('Razorpay webhook: signature required, duplicates ignored, stale events ign
   assert.equal((await c.get(`/api/w/${c.ws}`)).data.plan.id, 'free', 'halted subscription loses paid plan');
   await send('subscription.charged', 'active', t + 50, { id: 'evt_3' }); // older than the halt: ignored
   assert.equal((await c.get(`/api/w/${c.ws}`)).data.plan.id, 'free', 'out-of-order event ignored');
+  await send('subscription.activated', 'active', t + 200, { id: 'evt_4' });
+  await send('subscription.cancelled', 'cancelled', t + 300, { id: 'evt_5' });
+  assert.equal((await c.get(`/api/w/${c.ws}`)).data.plan.id, 'pro', 'cancelled keeps the plan until the paid period ends');
+  await send('subscription.cancelled', 'cancelled', t + 400, { id: 'evt_6', end: t - 60 });
+  assert.equal((await c.get(`/api/w/${c.ws}`)).data.plan.id, 'free', 'cancelled and period over: Free');
+});
+
+test('cancelling moves the workspace to cancelled, Free once the period ends', async () => {
+  const c = await account('quit@example.com');
+  const subId = (await c.post(`/api/w/${c.ws}/billing/checkout`, { plan: 'pro' })).data.subscriptionId;
+  await c.post(`/api/w/${c.ws}/billing/verify`, { razorpay_payment_id: 'pay_x', razorpay_subscription_id: subId, razorpay_signature: 'dev' });
+  assert.equal((await c.post(`/api/w/${c.ws}/billing/cancel`, {})).status, 200);
+  const b = (await c.get(`/api/w/${c.ws}/billing`)).data;
+  assert.equal(b.status, 'cancelled');
+  assert.equal(b.plan.id, 'pro', 'paid period still running');
+  assert.equal((await c.post(`/api/w/${c.ws}/billing/cancel`, {})).status, 409, 'nothing left to cancel');
 });
 
 test('operator console requires listed email and MFA, hides client data', async () => {

@@ -17,9 +17,8 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@fontsource/bodoni-moda": "^5.3.0",
     "@fontsource/ibm-plex-mono": "^5.3.0",
-    "@fontsource/titillium-web": "^5.3.0",
+    "@fontsource/inter": "^5.3.0",
     "chart.js": "^4.5.1",
     "express": "^4.22.3",
     "helmet": "^7.2.0",

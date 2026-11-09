@@ -12,10 +12,8 @@ const LIBS = { 'xlsx.full.min.js': 'node_modules/xlsx/dist/xlsx.full.min.js', 'c
   'pdf.min.mjs': 'node_modules/pdfjs-dist/legacy/build/pdf.min.mjs', 'pdf.worker.min.mjs': 'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs' };
 for (const [name, src] of Object.entries(LIBS)) cp(src, 'web/vendor/' + name);
 
-const BM = w => `@fontsource/bodoni-moda/files/bodoni-moda-latin-${w}.woff2`, TW = w => `@fontsource/titillium-web/files/titillium-web-latin-${w}-normal.woff2`;
-const FONTS = [['Bodoni Moda', 500, BM('500-normal')], ['Bodoni Moda', 600, BM('600-normal')], ['Bodoni Moda', 700, BM('700-normal')],
-  ['Bodoni Moda', 500, BM('500-italic'), 'italic'], ['Bodoni Moda', 600, BM('600-italic'), 'italic'],
-  ['Titillium Web', 400, TW(400)], ['Titillium Web', 600, TW(600)], ['Titillium Web', 700, TW(700)],
+const IN = w => `@fontsource/inter/files/inter-latin-${w}-normal.woff2`;
+const FONTS = [['Inter', 400, IN(400)], ['Inter', 500, IN(500)], ['Inter', 600, IN(600)], ['Inter', 700, IN(700)],
   ['IBM Plex Mono', 400, '@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-400-normal.woff2'], ['IBM Plex Mono', 500, '@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-500-normal.woff2']];
 let fontsCss = '/* Self-hosted fonts (SIL Open Font License) so no third party sees your users. */\n';
 for (const [family, weight, src, style = 'normal'] of FONTS) {

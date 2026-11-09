@@ -6,8 +6,8 @@
   --credit:#0f7b4a; --credit-soft:#e3f6ec; --debit:#d92d20; --debit-soft:#fdeceb;
   --warn:#9a5b00; --warn-soft:#fff3d9; --rail:#fafafa; --rail-ink:#0a0a0a; --rail-ink-2:#666666;
   --st-awaiting:#9a9a9a; --st-received:#0070f3; --st-review:#d98a00; --st-done:#0f7b4a;
-  --f-display:"Bodoni Moda", "Didot", Georgia, serif;
-  --f-body:"Titillium Web", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --f-display:"Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --f-body:"Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --f-mono:"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --r:0; --r-sm:0; --ease:cubic-bezier(.2,.7,.2,1);
   --shadow:0 1px 2px rgba(0,0,0,.04), 0 8px 24px -12px rgba(0,0,0,.12);
@@ -525,11 +525,11 @@ select:disabled{opacity:.6; cursor:not-allowed}
 .ap-item .dot{flex:none}
 @media (prefers-reduced-motion:no-preference){.ap-spark{animation:apglow 2.4s ease-in-out infinite} @keyframes apglow{50%{transform:rotate(45deg) scale(.8); opacity:.6}}}
 
-/* ===== Italian edition: Bodoni Moda display, Titillium Web text, square corners, compact density ===== */
+/* ===== Modern edition: Inter throughout, square corners, compact density ===== */
 body{font-size:14px; line-height:1.45}
-h1,h2,h3,.lp h1,.lp h2,.lp h3{letter-spacing:-.01em; font-weight:600}
-h1{font-size:1.55rem; font-weight:500} h2{font-size:1.1rem} h3{font-size:.95rem}
-h1 em,h2 em,.lp h1 em,.lp h2 em{font-style:italic; font-weight:500}
+h1,h2,h3,.lp h1,.lp h2,.lp h3{letter-spacing:-.02em; font-weight:600}
+h1{font-size:1.55rem; font-weight:650} h2{font-size:1.1rem} h3{font-size:.95rem}
+h1 em,h2 em,.lp h1 em,.lp h2 em{font-style:normal; font-weight:inherit; color:var(--accent)}
 .page-head{margin-bottom:14px}
 @media (min-width:861px){.main{padding-block:22px 48px; padding-left:max(24px, env(safe-area-inset-left,0px)); padding-right:max(24px, env(safe-area-inset-right,0px))}}
 .btn{min-height:32px; padding:5px 14px; font-weight:600; letter-spacing:.01em}
@@ -548,13 +548,12 @@ th,td{padding:9px 12px}
 .ap-bar{padding:12px 14px} .ap-item{min-height:38px; padding:5px 6px 5px 10px}
 /* landing */
 .lp{font-size:15px}
-.lp-hero h1{font-size:clamp(2.3rem,5.4vw,4rem); font-weight:500; letter-spacing:-.02em}
-.lp-hero h1 em{font-weight:600}
-.lp-sec h2{font-weight:500}
+.lp-hero h1{font-size:clamp(2.3rem,5.4vw,4rem); font-weight:700; letter-spacing:-.035em}
+.lp-sec h2{font-weight:650; letter-spacing:-.025em}
 .lp-btn{height:38px; padding:0 18px; font-size:.9rem} .lp-btn.lg{height:44px; padding:0 24px; font-size:.95rem} .lp-btn.sm{height:32px}
 @media (min-width:861px){.dk:not(.logo),.nav a{height:38px} .nav{gap:2px} .dock-in{gap:4px}}
 .dk.logo .lbl{font-family:var(--f-display); font-size:.9rem; font-weight:700; letter-spacing:-.01em}
-/* Figures line up in columns: Titillium digits are already fixed-width, Bodoni's need tnum */
+/* Figures line up in columns */
 body{font-variant-numeric:tabular-nums lining-nums}
 /* Comfortable density (Compact is the default) */
 [data-density=comfortable] body{font-size:15px; line-height:1.5}

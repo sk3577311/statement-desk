@@ -39,7 +39,17 @@ module.exports = function billingRoutes(db, auth) {
   const ws = require('../router')();
 
   ws.get('/billing', need('billing.read'), async (req, res) => {
-    const w = req.ws;
+    let w = req.ws;
+    // Webhooks can be missed (not configured, or the subscription was cancelled in the Razorpay dashboard), so refresh here too.
+    if (mode() === 'razorpay' && w.razorpay_sub_id && !['cancelled', 'completed', 'expired'].includes(w.sub_status)) {
+      try {
+        const s = await razorpay('GET', `/subscriptions/${w.razorpay_sub_id}`);
+        if (s.status !== w.sub_status || (s.current_end && Number(s.current_end) !== Number(w.current_period_end))) {
+          await applySubscription(db, s, 'sync');
+          w = await db.prepare('SELECT * FROM workspaces WHERE id = ?').get(w.id);
+        }
+      } catch (e) { console.error(new Date().toISOString(), 'subscription sync failed:', e.message); }
+    }
     res.json({ mode: mode(), keyId: mode() === 'razorpay' ? RZ.keyId : null, plan: effectivePlan(w), selectedPlan: w.plan, status: w.sub_status, currentPeriodEnd: w.current_period_end,
       usage: await usage(db, w.id), plans: Object.values(PLANS), canManage: req.role === 'owner' });
   });
@@ -84,12 +94,14 @@ module.exports = function billingRoutes(db, auth) {
   ws.post('/billing/cancel', need('billing.manage'), async (req, res) => {
     const w = req.ws;
     if (!w.razorpay_sub_id || !['active', 'authenticated', 'pending', 'created'].includes(w.sub_status)) throw httpError(409, 'There is no active subscription.', 'no_subscription');
-    let status = 'cancelled';
-    if (mode() === 'razorpay') status = (await razorpay('POST', `/subscriptions/${w.razorpay_sub_id}/cancel`, { cancel_at_cycle_end: 1 })).status || 'active';
-    // With cancel_at_cycle_end Razorpay keeps the subscription active until the period ends, then sends subscription.cancelled.
-    if (mode() === 'dev') await db.prepare('UPDATE workspaces SET sub_status = ? WHERE id = ?').run('cancelled', w.id);
-    await audit(db, req, 'billing.cancel_requested', { meta: { status } });
-    res.json({ ok: true, status });
+    // Cancel now at Razorpay (no further charges) and record it immediately, without waiting for a webhook.
+    // effectivePlan keeps the paid plan until current_period_end, then the workspace is on Free.
+    if (mode() === 'razorpay') {
+      const sub = await razorpay('POST', `/subscriptions/${w.razorpay_sub_id}/cancel`, { cancel_at_cycle_end: 0 });
+      await applySubscription(db, { ...sub, id: w.razorpay_sub_id, status: sub.status || 'cancelled' }, 'cancel');
+    } else await db.prepare('UPDATE workspaces SET sub_status = ? WHERE id = ?').run('cancelled', w.id);
+    await audit(db, req, 'billing.cancel_requested');
+    res.json({ ok: true, status: 'cancelled' });
   });
 
   // Razorpay webhook: needs the raw body for the signature, so it is mounted before the JSON parser.

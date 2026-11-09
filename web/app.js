@@ -564,7 +564,7 @@ async function pageBilling(info) {
   if (b.canManage && paid) {
     cancel = h('button', { class: 'btn danger sm', onclick: () => dialog('Cancel subscription?', h('p', null, 'You keep the paid plan until the end of the current billing period, then move to Free. Nothing is deleted; you just cannot add more than the Free limits.'), close => {
       const x = h('button', { class: 'btn danger' }, 'Cancel subscription');
-      x.addEventListener('click', busy(x, async () => { try { await api('POST', `/api/w/${wid}/billing/cancel`, {}); close(); toast('Subscription will end at the period end.'); route(); } catch (e) { close(); toast(e.message, true); } }));
+      x.addEventListener('click', busy(x, async () => { try { await api('POST', `/api/w/${wid}/billing/cancel`, {}); close(); toast('Subscription cancelled. No further charges.'); route(); } catch (e) { close(); toast(e.message, true); } }));
       return [h('button', { class: 'btn ghost', onclick: close }, 'Keep it'), x];
     }) }, 'Cancel subscription');
   }
@@ -574,7 +574,8 @@ async function pageBilling(info) {
     b.mode === 'off' ? h('div', { class: 'banner' }, 'Payments are not set up yet. Contact support to upgrade.') : null,
     h('section', { class: 'panel stack' }, h('div', { class: 'spread' }, h('h2', null, `You are on ${b.plan.name}`), b.status ? h('span', { class: 'pill' + (paid ? ' good' : ' warn') }, b.status) : null),
       h('div', { class: 'grid2' }, meter(b.usage.books, b.plan.books, nouns(info.workspace).Many), meter(b.usage.seats, b.plan.seats, 'Seats (members + invitations)')),
-      b.currentPeriodEnd ? h('p', { class: 'small muted', style: 'margin:0' }, `Current period ends ${fmtDay(b.currentPeriodEnd * 1000)}.`) : null, cancel ? h('div', null, cancel) : null,
+      b.status === 'cancelled' && b.plan.id !== 'free' ? h('p', { class: 'small muted', style: 'margin:0' }, `Cancelled. You keep ${b.plan.name} until ${fmtDay(b.currentPeriodEnd * 1000)}, then move to Free.`)
+        : b.currentPeriodEnd && paid ? h('p', { class: 'small muted', style: 'margin:0' }, `Current period ends ${fmtDay(b.currentPeriodEnd * 1000)}.`) : null, cancel ? h('div', null, cancel) : null,
       !b.canManage ? h('p', { class: 'small muted', style: 'margin:0' }, 'Only owners can change the plan.') : null),
     h('div', { class: 'plans' }, cards),
     h('p', { class: 'small faint' }, 'Prices in INR. Taxes may apply. Payments are processed by Razorpay; card and UPI details never reach our servers.'));

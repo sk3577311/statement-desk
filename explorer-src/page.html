@@ -1,7 +1,7 @@
 <title>Bank Transaction Explorer</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,wght@0,500;0,600;0,700;1,500;1,600&family=IBM+Plex+Mono:wght@400;500&family=Titillium+Web:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap">
 <style>
 /* Layout: passbook ledger. Upload desk on top, statement totals, then the amount-band ledger beside its chart, then the entries. */
 :root{
@@ -11,8 +11,8 @@
   --credit:#0f7b4a; --credit-soft:#e3f6ec; --debit:#d92d20; --debit-soft:#fdeceb;
   --warn:#9a5b00; --warn-soft:#fff3d9; --ok:#0f7b4a; --ok-soft:#e3f6ec;
   --band-0:#cfe3ff; --band-1:#9cc7ff; --band-2:#5aa2ff; --band-3:#1f7aeb; --band-4:#0a4fb0;
-  --f-display:"Bodoni Moda", "Didot", Georgia, serif;
-  --f-body:"Titillium Web", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --f-display:"Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --f-body:"Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --f-mono:"IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --r:0; --r-sm:0; --ease:cubic-bezier(.2,.7,.2,1); color-scheme:light;
 }
@@ -213,9 +213,9 @@ select:disabled{opacity:.6; cursor:not-allowed}
 .cat-sel.ai{border-style:dashed; border-color:var(--accent)}
 .ai-tag{display:inline-block; margin-left:6px; font-size:.66rem; font-weight:700; color:var(--accent); background:var(--accent-soft); border-radius:0; padding:1px 5px; white-space:nowrap; vertical-align:middle}
 
-/* Italian edition: Bodoni Moda display, Titillium Web text, compact density */
-h1,h2,h3{letter-spacing:-.01em; font-weight:600}
-h1{font-weight:500}
+/* Modern edition: Inter throughout, compact density */
+h1,h2,h3{letter-spacing:-.02em; font-weight:600}
+h1{font-weight:650}
 .btn{min-height:32px; padding:5px 14px; font-weight:600}
 .btn.sm{min-height:26px; padding:2px 10px; font-size:.8rem}
 .field input,.field select{min-height:32px; padding:5px 10px}
