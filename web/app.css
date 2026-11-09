@@ -486,3 +486,15 @@ kbd{font:500 .72rem var(--f-mono); border:1px solid var(--line); border-bottom-w
 }
 @keyframes sheetup{from{transform:translateY(100%)}}
 @media (max-width:860px) and (prefers-reduced-motion:no-preference){.sheet{animation:sheetup .28s var(--ease)}}
+
+/* pin */
+.dock-top{display:flex; align-items:center; gap:4px}
+.dock-top .logo{flex:1 1 auto}
+.dk.pin{position:absolute; top:21px; right:12px; flex:none; width:36px; height:36px; padding:0; justify-content:center; border-radius:10px; opacity:0; pointer-events:none; transition:opacity .2s, background-color .15s, color .15s}
+.dk.pin svg{width:18px; height:18px}
+.dock-in:hover .dk.pin,.dock-in:focus-within .dk.pin,.shell.pinned .dk.pin{opacity:1; pointer-events:auto}
+.dk.pin[aria-pressed="true"]{color:var(--accent); background:var(--accent-soft)}
+.shell.pinned{grid-template-columns:224px minmax(0,1fr)}
+.shell.pinned .dock-in{width:224px; box-shadow:none}
+.shell.pinned .dock .lbl,.shell.pinned .dk kbd{opacity:1; transform:none}
+@media (max-width:860px){.dk.pin{display:none!important} .shell.pinned{grid-template-columns:minmax(0,1fr)} .shell.pinned .dock-in{width:auto} .dock-top{display:contents}}

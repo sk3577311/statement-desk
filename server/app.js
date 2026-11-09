@@ -40,7 +40,7 @@ function createApp(db) {
   app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.', code: 'not_found' }));
 
   const web = path.join(__dirname, '..', 'web');
-  app.use(express.static(web, { index: 'index.html', maxAge: cfg.isProd ? '1h' : 0, setHeaders: (res, p) => { if (/\.(woff2)$/.test(p) || p.includes('/vendor/')) res.setHeader('Cache-Control', 'public, max-age=604800'); } }));
+  app.use(express.static(web, { index: 'index.html', maxAge: 0 /* revalidate via ETag so a deploy never mixes old JS with new CSS */, setHeaders: (res, p) => { if (/\.(woff2)$/.test(p) || p.includes('/vendor/')) res.setHeader('Cache-Control', 'public, max-age=604800'); } }));
 
   // Errors: known HTTP errors get their message; anything else is logged and hidden.
   app.use((err, req, res, next) => {

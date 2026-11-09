@@ -32,6 +32,7 @@ function openPalette() {
   if (G.books && G.books.wid === wid) G.books.list.forEach(b => add('Clients', b.name, () => go(`/w/${wid}/books/${b.id}`), b.contactEmail));
   (G.me.workspaces || []).forEach(w => add('Workspaces', 'Switch to ' + w.name, () => go('/w/' + w.id)));
   add('Actions', isDark() ? 'Switch to light theme' : 'Switch to dark theme', () => toggleTheme(document.querySelector('.theme-toggle')));
+  if (document.querySelector('.shell')) add('Actions', document.querySelector('.shell.pinned') ? 'Unpin sidebar' : 'Pin sidebar open', togglePin, MOD + '\\');
   add('Actions', 'Sign out', signOut);
   let sel = 0, shown = [];
   const list = h('ul', { class: 'pal-list', role: 'listbox' });
@@ -46,7 +47,7 @@ function openPalette() {
     list.replaceChildren(...(shown.length ? shown.flatMap((it, i) => {
       const row = h('li', { class: 'pal-item' + (i === sel ? ' on' : ''), role: 'option', 'aria-selected': String(i === sel), onclick: () => run(i), onmousemove: () => { if (sel !== i) { sel = i; draw(); } } }, h('span', null, it.label), it.hint ? h('span', { class: 'tiny faint' }, it.hint) : null);
       const head = it.group !== last ? h('li', { class: 'pal-group eyebrow', role: 'presentation' }, it.group) : null; last = it.group;
-      return [head, row];
+      return head ? [head, row] : [row];
     }) : [h('li', { class: 'pal-empty' }, 'No matches')]));
     list.querySelector('.on')?.scrollIntoView({ block: 'nearest' });
   };
@@ -59,9 +60,14 @@ function openPalette() {
   } }, h('div', { class: 'panel palette', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Command palette' }, input, list, h('div', { class: 'pal-foot tiny faint' }, '↑↓ to move · Enter to open · Esc to close')));
   document.body.append(wrap); draw(); input.focus();
 }
-addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); } });
+addEventListener('keydown', e => { if (!(e.metaKey || e.ctrlKey)) return; if (e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); } else if (e.key === '\\') { e.preventDefault(); togglePin(); } });
 async function signOut() { await api('POST', '/api/auth/logout', {}); G.me = null; G.csrf = ''; G.wsCache.clear(); go('/login'); }
-function toggleRail() { const s = document.querySelector('.shell'); if (!s) return; s.classList.toggle('collapsed'); try { localStorage.setItem('rail', s.classList.contains('collapsed') ? '1' : ''); } catch {} }
+function togglePin() {
+  const sh = document.querySelector('.shell'); if (!sh) return;
+  const on = sh.classList.toggle('pinned');
+  try { localStorage.setItem('dock', on ? 'pinned' : ''); } catch {}
+  const b = sh.querySelector('.dk.pin'); if (b) { b.setAttribute('aria-pressed', String(on)); const t = on ? 'Unpin sidebar (' + MOD + '\\)' : 'Pin sidebar open (' + MOD + '\\)'; b.title = t; b.setAttribute('aria-label', t); }
+}
 
 function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
@@ -182,6 +188,7 @@ const ICONS = {
   activity: 'M22 12h-4l-3 9L9 3l-3 9H2',
   settings: 'M4 21v-7 M4 10V3 M12 21v-9 M12 8V3 M20 21v-5 M20 12V3 M1 14h6 M9 8h6 M17 16h6',
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3',
+  pin: 'M3 4h18v16H3z M9 4v16',
   more: 'M5 12h.01 M12 12h.01 M19 12h.01',
 };
 function icon(name) {
@@ -222,8 +229,11 @@ function shell(info, active, content) {
     info?.permissions['workspace.update'] && link('settings', `/w/${wid}/settings`, 'Settings'),
   );
   const menuBtn = (cls, kids, label) => h('button', { class: 'dk ' + cls, type: 'button', 'aria-label': label, title: label, onclick: () => openMenu(info, active) }, kids);
+  let pinned = false; try { pinned = localStorage.getItem('dock') === 'pinned'; } catch {}
   const dock = h('aside', { class: 'dock' }, h('div', { class: 'dock-in' },
-    h('a', { class: 'dk logo', href: '#/', 'aria-label': G.appName, title: G.appName }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, '₹'), h('span', { class: 'lbl' }, G.appName)),
+    h('div', { class: 'dock-top' },
+      h('a', { class: 'dk logo', href: '#/', 'aria-label': G.appName, title: G.appName }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, '₹'), h('span', { class: 'lbl' }, G.appName)),
+      h('button', { class: 'dk pin', type: 'button', 'aria-pressed': String(pinned), 'aria-label': pinned ? 'Unpin sidebar' : 'Pin sidebar open', title: (pinned ? 'Unpin sidebar (' : 'Pin sidebar open (') + MOD + '\\)', onclick: togglePin }, icon('pin'))),
     me.workspaces.length ? menuBtn('wsb', [h('span', { class: 'av sm' }, initials(info?.workspace.name || '+')), h('span', { class: 'lbl' }, info?.workspace.name || 'Choose workspace')], 'Switch workspace') : null,
     nav,
     h('div', { class: 'dock-end' },
@@ -232,7 +242,7 @@ function shell(info, active, content) {
       menuBtn('more', [icon('more'), h('span', { class: 'lbl' }, 'More')], 'More'))));
   const banners = [];
   if (!me.user.mfa && info && ['owner', 'admin'].includes(info.role)) banners.push(h('div', { class: 'banner' }, h('span', { class: 'pill warn' }, 'Security'), 'You manage people and financial records. Turn on two-step sign-in.', h('a', { href: '#/account' }, 'Set it up')));
-  root.replaceChildren(h('div', { class: 'shell' }, dock, h('main', { class: 'main', id: 'main' }, banners, content)));
+  root.replaceChildren(h('div', { class: 'shell' + (pinned ? ' pinned' : '') }, dock, h('main', { class: 'main', id: 'main' }, banners, content)));
 }
 function pageNoWorkspace() {
   return h('div', { class: 'panel empty' }, h('h2', null, 'You are not in any workspace'), h('p', null, 'Ask your firm to invite you, or create your own by signing up with a different email.'));
