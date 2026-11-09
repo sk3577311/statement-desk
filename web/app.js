@@ -139,7 +139,17 @@ const bar = h('i', { class: 'topbar' }); document.body.append(bar);
 let barN = 0;
 const barStart = () => { barN++; bar.className = 'topbar on'; };
 const barDone = () => { if (--barN > 0) return; bar.className = 'topbar end'; setTimeout(() => { if (!barN) bar.className = 'topbar'; }, 300); };
-const skeleton = () => h('div', { class: 'boot in-main', role: 'status', 'aria-label': 'Loading' }, h('i', { class: 'sk' }), h('i', { class: 'sk w2' }), h('i', { class: 'sk w3' }), h('i', { class: 'sk blk' }));
+// Placeholder shaped like the page that is loading: header, stat cards, table or form.
+function skeleton() {
+  const sub = location.hash.slice(1).split('?')[0].split('/').filter(Boolean)[2];
+  const i = c => h('i', { class: 'sk ' + c });
+  const card = (...c) => h('div', { class: 'sk-card' }, c.map(i));
+  const cards = n => h('div', { class: 'sk-cards' }, Array.from({ length: n }, () => card('label', 'value')));
+  const rows = n => h('div', { class: 'sk-table' }, h('div', { class: 'sk-row th' }, i('c1'), i('c2'), i('c3'), i('c4')), Array.from({ length: n }, () => h('div', { class: 'sk-row' }, i('c1'), i('c2'), i('c3'), i('c4'))));
+  const form = card('label', 'field', 'line', 'btn');
+  const body = !sub ? [cards(4), rows(5)] : sub === 'books' ? [cards(4), card('label', 'blk')] : sub === 'team' || sub === 'activity' ? [rows(6)] : sub === 'billing' ? [cards(3), form] : [form];
+  return h('div', { class: 'boot in-main', role: 'status', 'aria-label': 'Loading' }, h('div', { class: 'sk-head' }, i('eyebrow'), i('title')), body);
+}
 async function route() {
   document.querySelectorAll('.sheet-wrap,.dialog,.pal').forEach(x => x.remove());
   const m = document.getElementById('main');
