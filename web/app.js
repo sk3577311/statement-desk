@@ -16,7 +16,9 @@ const shiftMonth = (m, d) => { const [y, mo] = m.split('-').map(Number); const t
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 
 // Element builder. User data is only ever set as text, never parsed as HTML.
-try { const t = localStorage.getItem('theme') || localStorage.getItem('lpTheme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+try { const t = localStorage.getItem('theme') || localStorage.getItem('lpTheme'); if (t) document.documentElement.dataset.theme = t; const dn = localStorage.getItem('density'); if (dn) document.documentElement.dataset.density = dn; } catch {}
+const isComfy = () => document.documentElement.dataset.density === 'comfortable';
+function toggleDensity() { const d = isComfy() ? 'compact' : 'comfortable'; document.documentElement.dataset.density = d; try { localStorage.setItem('density', d); } catch {} toast(d === 'compact' ? 'Compact view' : 'Comfortable view'); }
 const isDark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
 function toggleTheme(btn) { const t = isDark() ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.setItem('theme', t); } catch {} if (btn) btn.textContent = t === 'dark' ? 'Light theme' : 'Dark theme'; }
 
@@ -32,6 +34,7 @@ function openPalette() {
   if (G.books && G.books.wid === wid) G.books.list.forEach(b => add('Clients', b.name, () => go(`/w/${wid}/books/${b.id}`), b.contactEmail));
   (G.me.workspaces || []).forEach(w => add('Workspaces', 'Switch to ' + w.name, () => go('/w/' + w.id)));
   add('Actions', isDark() ? 'Switch to light theme' : 'Switch to dark theme', () => toggleTheme(document.querySelector('.theme-toggle')));
+  add('Actions', isComfy() ? 'Switch to compact view' : 'Switch to comfortable view', toggleDensity);
   if (document.querySelector('.shell')) add('Actions', document.querySelector('.shell.pinned') ? 'Unpin sidebar' : 'Pin sidebar open', togglePin, MOD + '\\');
   add('Actions', 'Sign out', signOut);
   let sel = 0, shown = [];
@@ -212,6 +215,7 @@ function openMenu(info, active) {
     me.user.operator ? item('Operator console', () => go('/ops')) : null,
     item('Search', openPalette),
     item(isDark() ? 'Light theme' : 'Dark theme', () => toggleTheme()),
+    item(isComfy() ? 'Compact view' : 'Comfortable view', toggleDensity),
     item('Sign out', signOut, 'danger'));
   const wrap = h('div', { class: 'sheet-wrap', onclick: e => { if (e.target === wrap) close(); }, onkeydown: e => { if (e.key === 'Escape') close(); } }, sheet);
   document.body.append(wrap); sheet.querySelector('.mi')?.focus();

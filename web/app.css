@@ -554,3 +554,15 @@ th,td{padding:9px 12px}
 .lp-btn{height:38px; padding:0 18px; font-size:.9rem} .lp-btn.lg{height:44px; padding:0 24px; font-size:.95rem} .lp-btn.sm{height:32px}
 @media (min-width:861px){.dk:not(.logo),.nav a{height:38px} .nav{gap:2px} .dock-in{gap:4px}}
 .dk.logo .lbl{font-family:var(--f-display); font-size:.9rem; font-weight:700; letter-spacing:-.01em}
+/* Figures line up in columns: Titillium digits are already fixed-width, Bodoni's need tnum */
+body{font-variant-numeric:tabular-nums lining-nums}
+/* Comfortable density (Compact is the default) */
+[data-density=comfortable] body{font-size:15px; line-height:1.5}
+[data-density=comfortable] .btn{min-height:38px; padding:7px 16px}
+[data-density=comfortable] .btn.sm{min-height:30px; padding:4px 12px; font-size:.84rem}
+[data-density=comfortable] .field input,[data-density=comfortable] .field select,[data-density=comfortable] .field textarea,[data-density=comfortable] .input{min-height:38px; padding:7px 12px}
+[data-density=comfortable] .status-sel{min-height:30px}
+[data-density=comfortable] .form{gap:16px}
+[data-density=comfortable] .panel{padding:22px}
+[data-density=comfortable] th,[data-density=comfortable] td{padding:13px 14px}
+[data-density=comfortable] .ap-item{min-height:44px}

@@ -1018,7 +1018,7 @@ function bind() {
   renderRules();
 
   // theme: remembered per browser, shared with the main app when hosted
-  try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch (e) {}
+  try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; const dn = localStorage.getItem('density'); if (dn) document.documentElement.dataset.density = dn; } catch (e) {}
   $('#theme-btn')?.addEventListener('click', () => {
     const d = document.documentElement, dark = d.dataset.theme ? d.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
     d.dataset.theme = dark ? 'light' : 'dark'; try { localStorage.setItem('theme', d.dataset.theme); } catch (e) {}
