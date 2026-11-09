@@ -123,9 +123,9 @@ try:
         try: sp.wait_for_selector('h1:has-text("Clients for")', timeout=8000)
         except Exception:
             sp.screenshot(path=os.path.join(SHOTS, 'debug_staff.png')); print('DEBUG url', sp.url, '\n', sp.inner_text('body')[:600]); raise
-        check('invited staff joins without a separate email check', 'Rao & Associates' in sp.inner_text('.rail'))
+        check('invited staff joins without a separate email check', 'Rao & Associates' in sp.text_content('.dock'))
         check('staff sees no clients until assigned', sp.is_visible('text=No clients assigned to you yet'))
-        check('staff has no billing or activity menu', not sp.is_visible('a:has-text("Plan & billing")') and not sp.is_visible('a:has-text("Activity")'))
+        check('staff has no billing or activity menu', not sp.is_visible('a:has-text("Billing")') and not sp.is_visible('a:has-text("Activity")'))
         pg.goto(BASE + f'/#/w/{wid}/books/{bid}'); pg.wait_for_selector('text=Assigned staff')
         pg.check('label:has-text("Vikram") input'); pg.click('button:has-text("Save assignment")'); pg.wait_for_selector('#toast:has-text("Assignment saved")')
         sp.reload(); sp.wait_for_selector('td.name a:has-text("Kiran Textiles")')
@@ -149,7 +149,7 @@ try:
         pg.wait_for_selector('text=Save your recovery codes')
         check('two-step sign-in enabled, recovery codes shown once', len(pg.query_selector_all('.codes span')) == 10)
         pg.click('button:has-text("I saved them")')
-        pg.click('.rail-foot button:has-text("Sign out")'); pg.wait_for_selector('h1:has-text("Sign in")')
+        pg.click('.dk.me'); pg.click('.sheet button:has-text("Sign out")'); pg.wait_for_selector('h1:has-text("Sign in")')
         pg.fill('#email', 'owner@firm.example'); pg.fill('#password', PW); pg.click('button[type=submit]')
         pg.wait_for_selector('h1:has-text("Two-step sign-in")')
         pg.fill('#code', totp(secret, time.time() + 30)); pg.click('button[type=submit]')
