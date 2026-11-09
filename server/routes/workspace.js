@@ -216,6 +216,8 @@ module.exports = function workspaceRoutes(db, auth) {
       // Statement lines never reach the server: per-entry overrides must stay in the browser.
       overrides: z.record(z.string(), z.never()).default({}),
       selfKw: z.string().max(2000),
+      // Tally ledger names the firm chose (bank ledger, one ledger per type). Names only, no statement data.
+      tally: z.object({ bank: z.string().max(100), ledgers: z.partialRecord(z.enum(CATS), z.string().max(100)) }).optional(),
     }),
   });
   r.put('/books/:bid/rules', need('rules.update'), async (req, res) => {
@@ -236,7 +238,7 @@ module.exports = function workspaceRoutes(db, auth) {
   r.post('/books/:bid/events', async (req, res) => {
     const book = await bookFor(db, req, req.params.bid);
     limit('events:' + req.user.id, 120, 3600e3);
-    const b = parse(z.object({ type: z.enum(['statement_opened', 'export']), rows: z.number().int().min(0).max(1e6), format: z.enum(['xlsx', 'xls', 'csv', 'pdf', 'other']), month: z.string().regex(MONTH).optional() }), req.body);
+    const b = parse(z.object({ type: z.enum(['statement_opened', 'export']), rows: z.number().int().min(0).max(1e6), format: z.enum(['xlsx', 'xls', 'csv', 'pdf', 'tally', 'other']), month: z.string().regex(MONTH).optional() }), req.body);
     await audit(db, req, 'book.' + b.type, { target: book.id, meta: { rows: b.rows, format: b.format } });
     // Autopilot: opening a statement for a month that is still awaiting it (or just received) starts the review.
     let status;

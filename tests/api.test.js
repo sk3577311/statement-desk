@@ -278,6 +278,10 @@ test('rules: optimistic concurrency and size/shape validation', async () => {
   assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, nameRules: { x: 'not-a-category' } } })).status, 400);
   assert.deepEqual((await c.get(`/api/w/${c.ws}/books/${b}/rules`)).data.doc, doc);
   assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, overrides: { '2026-09-01|0|1762|UPI/DR/123/STARBUCKS': 'purchase' } } })).status, 400, 'statement lines refused');
+  const tally = { bank: 'HDFC Bank A/c', ledgers: { income: 'Professional Fees' } };
+  assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, tally: { ...tally, ledgers: { salary: 'x' } } } })).status, 400, 'unknown type in Tally map refused');
+  assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, tally } })).status, 200);
+  assert.deepEqual((await c.get(`/api/w/${c.ws}/books/${b}/rules`)).data.doc.tally, tally, 'Tally ledger names saved');
 });
 
 test('plan limits enforced on the server', async () => {

@@ -163,6 +163,9 @@ tbody tr:hover{background:var(--surface-2)}
 .toast .btn{background:var(--bg); color:var(--ink); border-color:transparent}
 details.settings summary{cursor:pointer; font-family:var(--f-display); font-weight:600}
 details.settings[open] summary{margin-bottom:12px}
+.tally-map{display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:8px 16px; margin-top:8px}
+.tally-row{display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:center; font-size:.85rem}
+.tally-row input{min-width:0; border:1px solid var(--line); background:var(--surface); color:inherit; font:inherit; border-radius:0; padding:5px 10px; min-height:32px}
 .rules-list{display:grid; gap:6px; max-height:220px; overflow:auto}
 .rules-list div{display:flex; justify-content:space-between; gap:10px; align-items:center; border-bottom:1px solid var(--line-2); padding:4px 0; font-size:.85rem}
 .help ol{padding-left:1.2rem; margin:6px 0} .help li{margin:3px 0} .help p{max-width:72ch; margin:6px 0}
@@ -333,6 +336,7 @@ body{font-variant-numeric:tabular-nums lining-nums}
             <label class="check small"><input type="checkbox" id="issues-only"> Only rows with warnings</label>
             <button class="btn sm" id="exp-csv">Export CSV</button>
             <button class="btn sm" id="exp-xlsx">Export Excel</button>
+            <button class="btn sm" id="exp-tally" title="Vouchers for Tally Prime / ERP 9: Import → Transactions">Export to Tally</button>
           </div>
         </div>
         <div class="totals" id="tx-totals"></div>
@@ -406,6 +410,18 @@ body{font-variant-numeric:tabular-nums lining-nums}
         <button class="btn sm" id="rules-clear">Clear all rules</button>
         <span class="small" id="rules-msg" role="status"></span>
       </div>
+    </div>
+  </details>
+
+  <details class="panel settings" id="tally">
+    <summary>Tally export settings</summary>
+    <div style="display:grid; gap:16px">
+      <p class="small muted" style="margin:0">Export to Tally makes one voucher per entry: debits as Payment (ATM withdrawals as Contra), credits as Receipt. Names must match ledgers that already exist in your Tally company. Leave a box empty to use the suggested name.</p>
+      <div class="field">
+        <label for="tally-bank">This bank account’s ledger in Tally</label>
+        <input id="tally-bank" maxlength="100" placeholder="e.g. HDFC Bank A/c 1483">
+      </div>
+      <div><h3>Ledger for each type</h3><div class="tally-map" id="tally-map"></div></div>
     </div>
   </details>
 

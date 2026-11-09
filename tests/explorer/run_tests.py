@@ -124,6 +124,12 @@ with sync_playwright() as p:
     # classification
     cats = page.evaluate("() => Object.fromEntries(window.__bte.S.ds.txns.filter(t => /SALARY|ATM WDL|CREDIT CARD|WALLET|TO SELF|REFUND|SB INT|SMS ALERT/.test(t.desc)).map(t => [t.desc.slice(0,22), t.cat]))")
     check('classification of fixed events', sorted(cats.values()) == sorted(['income', 'atm', 'ccbill', 'wallet', 'transfer', 'refund', 'interest', 'fees']), json.dumps(cats))
+    tx = page.evaluate("""() => { const T = window.__bte.S.ds.txns, { xml, count } = window.__bte.tallyXml(T, 'Bank & Co');
+      const doc = new DOMParser().parseFromString(xml, 'application/xml'), v = [...doc.querySelectorAll('VOUCHER')];
+      return { ok: !doc.querySelector('parsererror'), count, want: T.filter(t => t.drP > 0).length + T.filter(t => t.crP > 0).length,
+        balanced: v.every(x => Math.abs([...x.querySelectorAll('AMOUNT')].reduce((s, a) => s + +a.textContent, 0)) < 0.005),
+        bank: v.every(x => [...x.querySelectorAll('LEDGERNAME')].some(l => l.textContent === 'Bank & Co')) }; }""")
+    check('Tally XML: well-formed, one balanced voucher per entry', tx['ok'] and tx['count'] == tx['want'] and tx['balanced'] and tx['bank'], json.dumps(tx))
     names = page.evaluate("() => window.__bte.S.ds.txns.filter(t => !t.nameCol).slice(0, 400).map(t => t.name)")
     check('derived names drop UPI refs/handles/IFSC', all('@' not in x and not any(ch.isdigit() for ch in x[:12]) for x in names if x != 'ATM withdrawal'), ', '.join(sorted(set(names))[:12]))
     # manual correction + remember rule

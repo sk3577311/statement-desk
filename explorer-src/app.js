@@ -76,7 +76,7 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 /* ---------------------------------------------------------------- storage */
 const STORE_KEY = 'bte.v1';
 function loadStore() {
-  try { const v = JSON.parse(localStorage.getItem(STORE_KEY) || '{}'); return { nameRules: v.nameRules || {}, overrides: v.overrides || {}, selfKw: v.selfKw || '' }; }
+  try { const v = JSON.parse(localStorage.getItem(STORE_KEY) || '{}'); return { nameRules: v.nameRules || {}, overrides: v.overrides || {}, selfKw: v.selfKw || '', tally: v.tally || null }; }
   catch { return { nameRules: {}, overrides: {}, selfKw: '' }; }
 }
 // When the explorer runs inside the hosted product, window.BTE_HOST stores rules on the server instead of in this browser.
@@ -84,7 +84,7 @@ const host = () => window.BTE_HOST || null;
 let READONLY = false;
 function saveStore() {
   // Per-entry overrides are keyed by date, amount and description, so they never leave the browser in hosted mode.
-  if (host()) { if (!READONLY) host().save({ nameRules: store.nameRules, overrides: {}, selfKw: store.selfKw }); return; }
+  if (host()) { if (!READONLY) host().save({ nameRules: store.nameRules, overrides: {}, selfKw: store.selfKw, ...(store.tally && { tally: store.tally }) }); return; }
   try { localStorage.setItem(STORE_KEY, JSON.stringify(store)); } catch { /* storage unavailable: keep in memory */ }
 }
 let store = host() ? { nameRules: {}, overrides: {}, selfKw: '' } : loadStore();
@@ -822,6 +822,52 @@ async function saveFile(filename, data) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
   return 'saved';
 }
+/* ---------------------------------------------------------------- Tally export (built in this browser) */
+const TALLY_DEFAULT = { purchase: 'Purchases', atm: 'Cash', fees: 'Bank Charges', transfer: 'Suspense A/c', wallet: 'Suspense A/c', ccbill: 'Suspense A/c', income: 'Sales', interest: 'Interest Received', refund: 'Suspense A/c', unknown: 'Suspense A/c' };
+const tallyLedger = cat => (store.tally?.ledgers?.[cat] || '').trim() || TALLY_DEFAULT[cat];
+const xmlEsc = s => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
+// One voucher per entry: debits are Payment (ATM withdrawals are Contra, bank to cash), credits are Receipt.
+// Tally's signs: a debit line is a negative amount with ISDEEMEDPOSITIVE Yes; a credit line is positive with No.
+function tallyXml(txns, bank) {
+  const line = (ledger, p, dr) => `<ALLLEDGERENTRIES.LIST><LEDGERNAME>${xmlEsc(ledger)}</LEDGERNAME><ISDEEMEDPOSITIVE>${dr ? 'Yes' : 'No'}</ISDEEMEDPOSITIVE><AMOUNT>${dr ? '-' : ''}${(p / PAISE).toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>`;
+  const voucher = (t, debit) => {
+    const p = debit ? t.drP : t.crP, other = tallyLedger(t.cat), type = debit ? (t.cat === 'atm' ? 'Contra' : 'Payment') : 'Receipt';
+    return `<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="${type}" ACTION="Create"><DATE>${t.date.iso.replace(/-/g, '')}</DATE><VOUCHERTYPENAME>${type}</VOUCHERTYPENAME><NARRATION>${xmlEsc(t.desc)}</NARRATION>`
+      + (debit ? line(other, p, true) + line(bank, p, false) : line(bank, p, true) + line(other, p, false)) + '</VOUCHER></TALLYMESSAGE>';
+  };
+  const vouchers = txns.flatMap(t => [...(t.drP > 0 ? [voucher(t, true)] : []), ...(t.crP > 0 ? [voucher(t, false)] : [])]);
+  return { count: vouchers.length, xml: `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME></REQUESTDESC><REQUESTDATA>\n${vouchers.join('\n')}\n</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>\n` };
+}
+const tallyLedgersUsed = txns => [...new Set(txns.map(t => tallyLedger(t.cat)))].sort();
+async function exportTally() {
+  const bank = (store.tally?.bank || '').trim();
+  if (!bank) { $('#tally').open = true; $('#tally-bank').focus(); toast('Enter the name of this bank account’s ledger in Tally first.'); return; }
+  const { xml, count } = tallyXml(S.ds.txns, bank);
+  const name = (S.ds.fileName || 'statement').replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '_').slice(0, 60) + '_tally.xml';
+  try {
+    if (await saveFile(name, new Blob([xml], { type: 'application/xml' })) !== 'saved') return;
+    toast(`Exported ${count} vouchers to ${esc(name)}. In Tally: Import → Transactions. Ledgers needed: ${esc([bank, ...tallyLedgersUsed(S.ds.txns)].join(', '))}.`);
+    host()?.log('export', count, 'tally');
+  } catch (e) { toast(esc(e.message)); }
+}
+function renderTally() {
+  const t = store.tally || {};
+  $('#tally-bank').value = t.bank || '';
+  $('#tally-map').replaceChildren(...CAT_ORDER.map(c => {
+    const row = document.createElement('label'); row.className = 'tally-row';
+    const span = document.createElement('span'); span.textContent = CATS[c].label;
+    const inp = document.createElement('input'); inp.dataset.cat = c; inp.maxLength = 100; inp.placeholder = TALLY_DEFAULT[c]; inp.value = t.ledgers?.[c] || ''; inp.disabled = READONLY;
+    row.append(span, inp); return row;
+  }));
+  $('#tally-bank').disabled = READONLY;
+}
+function readTally() {
+  const ledgers = {};
+  $$('#tally-map input').forEach(i => { const v = i.value.trim(); if (v) ledgers[i.dataset.cat] = v; });
+  store.tally = { bank: $('#tally-bank').value.trim(), ledgers };
+  saveStore();
+}
+
 function exportRows() {
   const set = tableSet().slice();
   const { key, asc } = S.sort;
@@ -982,6 +1028,9 @@ function bind() {
   $('#page-size').addEventListener('change', e => { S.pageSize = +e.target.value; S.page = 0; renderTable(); });
   $('#exp-csv').addEventListener('click', exportCsv);
   $('#exp-xlsx').addEventListener('click', exportXlsx);
+  $('#exp-tally').addEventListener('click', exportTally);
+  renderTally();
+  let tt; $('#tally').addEventListener('input', () => { clearTimeout(tt); tt = setTimeout(readTally, 500); });
 
   const bandRow = e => { const tr = e.target.closest('tr[data-band]'); if (tr) toggleBand(+tr.dataset.band); };
   $('#band-tbl').addEventListener('click', bandRow);
@@ -1072,12 +1121,13 @@ async function boot() {
     return;
   }
   bind();
-  window.__bte = { S, charts, readFile, parseDate, parseAmount, simplifyName, bandOf, BANDS, get store() { return store; } };
+  window.__bte = { S, charts, readFile, tallyXml, parseDate, parseAmount, simplifyName, bandOf, BANDS, get store() { return store; } };
   if (host()) {
     try {
       const r = await host().load();
-      store = { nameRules: { ...(r.doc.nameRules || {}) }, overrides: { ...(r.doc.overrides || {}) }, selfKw: r.doc.selfKw || '' };
+      store = { nameRules: { ...(r.doc.nameRules || {}) }, overrides: { ...(r.doc.overrides || {}) }, selfKw: r.doc.selfKw || '', tally: r.doc.tally || null };
       READONLY = !r.canEdit;
+      renderTally();
       $('#self-kw').value = store.selfKw; renderRules();
       if (READONLY) { $$('#settings input, #settings button').forEach(e => { e.disabled = true; }); }
       const k = await kept.get(host().key).catch(() => null);
