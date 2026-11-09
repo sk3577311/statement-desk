@@ -8,7 +8,13 @@
   window.BTE_PDF_WORKER_URL = '/vendor/pdf.worker.min.mjs';
   let csrf = '', version = 0, pending = null, timer = null, saving = false, indicator = null;
 
+  const topbar = document.body.appendChild(Object.assign(document.createElement('i'), { className: 'topbar' }));
+  let barN = 0;
   async function api(method, url, body) {
+    barN++; topbar.className = 'topbar on';
+    try { return await apiRaw(method, url, body); } finally { if (--barN === 0) { topbar.className = 'topbar end'; setTimeout(() => { if (!barN) topbar.className = 'topbar'; }, 300); } }
+  }
+  async function apiRaw(method, url, body) {
     const res = await fetch(url, { method, credentials: 'same-origin', headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(csrf ? { 'x-csrf-token': csrf } : {}) }, body: body ? JSON.stringify(body) : undefined });
     const data = await res.json().catch(() => ({}));
     if (res.status === 401) { location.href = '/#/login'; throw new Error('Sign in to continue.'); }

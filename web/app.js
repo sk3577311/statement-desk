@@ -81,6 +81,10 @@ const errBox = () => h('div', { class: 'err', role: 'alert', hidden: true });
 const showErr = (box, e) => { box.hidden = false; box.textContent = e?.message || String(e); };
 
 async function api(method, url, body) {
+  barStart();
+  try { return await apiRaw(method, url, body); } finally { barDone(); }
+}
+async function apiRaw(method, url, body) {
   const res = await fetch(url, { method, credentials: 'same-origin', headers: { ...(body !== undefined ? { 'content-type': 'application/json' } : {}), ...(G.csrf ? { 'x-csrf-token': G.csrf } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (data.csrf) G.csrf = data.csrf;
@@ -127,10 +131,9 @@ const barStart = () => { barN++; bar.className = 'topbar on'; };
 const barDone = () => { if (--barN > 0) return; bar.className = 'topbar end'; setTimeout(() => { if (!barN) bar.className = 'topbar'; }, 300); };
 const skeleton = () => h('div', { class: 'boot in-main', role: 'status', 'aria-label': 'Loading' }, h('i', { class: 'sk' }), h('i', { class: 'sk w2' }), h('i', { class: 'sk w3' }), h('i', { class: 'sk blk' }));
 async function route() {
-  barStart();
   const m = document.getElementById('main');
   if (m && location.hash.startsWith('#/w/')) m.replaceChildren(skeleton());
-  try { await routeInner(); } finally { barDone(); }
+  await routeInner();
 }
 async function routeInner() {
   const hash = location.hash.slice(1) || '/';

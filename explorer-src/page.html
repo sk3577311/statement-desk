@@ -168,6 +168,17 @@ details.settings[open] summary{margin-bottom:12px}
 .help ol{padding-left:1.2rem; margin:6px 0} .help li{margin:3px 0} .help p{max-width:72ch; margin:6px 0}
 code{font-family:var(--f-mono); font-size:.85em; background:var(--surface-2); padding:1px 4px; border-radius:4px}
 .hide-sm{} @media (max-width:560px){.hide-sm{display:none}}
+
+.topbar{position:fixed; top:0; left:0; height:2px; width:100%; background:var(--accent); transform:scaleX(0); transform-origin:left; opacity:0; z-index:200; pointer-events:none}
+.topbar.on{opacity:1; transform:scaleX(.8); transition:transform 8s cubic-bezier(.1,.6,.2,1)}
+.topbar.end{opacity:0; transform:scaleX(1); transition:transform .2s, opacity .3s .15s}
+@media (prefers-reduced-motion:no-preference){
+.tile,.panel,.seg,.toast{animation:view .35s var(--ease) both}
+.tile,.panel,.btn,.seg button{transition:transform .2s var(--ease),box-shadow .2s,border-color .15s,background-color .15s,color .15s}
+.tile:hover{transform:translateY(-2px); border-color:var(--ink-3)}
+.btn:hover:not(:disabled){transform:translateY(-1px)}
+tbody tr{animation:view .3s var(--ease) both}
+}
 </style>
 
 <div class="wrap" id="app">
