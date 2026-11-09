@@ -825,20 +825,43 @@ async function saveFile(filename, data) {
 /* ---------------------------------------------------------------- Tally export (built in this browser) */
 const TALLY_DEFAULT = { purchase: 'Purchases', atm: 'Cash', fees: 'Bank Charges', transfer: 'Suspense A/c', wallet: 'Suspense A/c', ccbill: 'Suspense A/c', income: 'Sales', interest: 'Interest Received', refund: 'Suspense A/c', unknown: 'Suspense A/c' };
 const tallyLedger = cat => (store.tally?.ledgers?.[cat] || '').trim() || TALLY_DEFAULT[cat];
+// A merchant's own ledger (e.g. a supplier's party ledger) wins over the ledger for its type.
+const ledgerFor = t => (store.tally?.parties?.[t.name.toLowerCase()] || '').trim() || tallyLedger(t.cat);
+// Cheque number, or the UTR/RRN in a UPI/NEFT/RTGS/IMPS description, for Tally's bank reconciliation.
+function instrument(desc) {
+  const chq = desc.match(/\b(?:CHQ|CHEQUE|CLG)\b\D{0,8}(\d{4,10})/i);
+  if (chq) return { type: 'Cheque', no: chq[1] };
+  const no = desc.split(/[\s/:|-]+/).find(w => /^[A-Z0-9]{10,22}$/i.test(w) && (w.match(/\d/g) || []).length >= 8) || '';
+  return { type: /\b(UPI|NEFT|RTGS|IMPS)\b/i.test(desc) ? 'e-Fund Transfer' : 'Others', no };
+}
+// 64-bit string hash (cyrb53 variant): a voucher's ID is the same every time the same statement is exported.
+function hash64(str) {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); h1 = Math.imul(h1 ^ c, 2654435761); h2 = Math.imul(h2 ^ c, 1597334677); }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
+}
 const xmlEsc = s => String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[c]);
 // One voucher per entry: debits are Payment (ATM withdrawals are Contra, bank to cash), credits are Receipt.
 // Tally's signs: a debit line is a negative amount with ISDEEMEDPOSITIVE Yes; a credit line is positive with No.
+// Each voucher carries a stable REMOTEID/GUID so importing the same month twice does not double the entries,
+// and a bank allocation dated on the statement date, so Tally's bank reconciliation shows it as already cleared.
 function tallyXml(txns, bank) {
-  const line = (ledger, p, dr) => `<ALLLEDGERENTRIES.LIST><LEDGERNAME>${xmlEsc(ledger)}</LEDGERNAME><ISDEEMEDPOSITIVE>${dr ? 'Yes' : 'No'}</ISDEEMEDPOSITIVE><AMOUNT>${dr ? '-' : ''}${(p / PAISE).toFixed(2)}</AMOUNT></ALLLEDGERENTRIES.LIST>`;
+  const amt = (p, dr) => `${dr ? '-' : ''}${(p / PAISE).toFixed(2)}`;
+  const line = (ledger, p, dr, inner = '') => `<ALLLEDGERENTRIES.LIST><LEDGERNAME>${xmlEsc(ledger)}</LEDGERNAME><ISDEEMEDPOSITIVE>${dr ? 'Yes' : 'No'}</ISDEEMEDPOSITIVE><AMOUNT>${amt(p, dr)}</AMOUNT>${inner}</ALLLEDGERENTRIES.LIST>`;
   const voucher = (t, debit) => {
-    const p = debit ? t.drP : t.crP, other = tallyLedger(t.cat), type = debit ? (t.cat === 'atm' ? 'Contra' : 'Payment') : 'Receipt';
-    return `<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER VCHTYPE="${type}" ACTION="Create"><DATE>${t.date.iso.replace(/-/g, '')}</DATE><VOUCHERTYPENAME>${type}</VOUCHERTYPENAME><NARRATION>${xmlEsc(t.desc)}</NARRATION>`
-      + (debit ? line(other, p, true) + line(bank, p, false) : line(bank, p, true) + line(other, p, false)) + '</VOUCHER></TALLYMESSAGE>';
+    const p = debit ? t.drP : t.crP, other = ledgerFor(t), type = debit ? (t.cat === 'atm' ? 'Contra' : 'Payment') : 'Receipt';
+    const d = t.date.iso.replace(/-/g, ''), id = 'sd-' + hash64(`${bank.toLowerCase()}|${t.key}|${debit ? 'D' : 'C'}`), ins = instrument(t.desc);
+    const alloc = `<BANKALLOCATIONS.LIST><DATE>${d}</DATE><INSTRUMENTDATE>${d}</INSTRUMENTDATE><BANKERSDATE>${d}</BANKERSDATE><TRANSACTIONTYPE>${ins.type}</TRANSACTIONTYPE>`
+      + `<PAYMENTFAVOURING>${xmlEsc(t.name)}</PAYMENTFAVOURING>${ins.no ? `<INSTRUMENTNUMBER>${xmlEsc(ins.no)}</INSTRUMENTNUMBER>` : ''}<AMOUNT>${amt(p, !debit)}</AMOUNT></BANKALLOCATIONS.LIST>`;
+    return `<TALLYMESSAGE xmlns:UDF="TallyUDF"><VOUCHER REMOTEID="${id}" VCHTYPE="${type}" ACTION="Create"><GUID>${id}</GUID><DATE>${d}</DATE><VOUCHERTYPENAME>${type}</VOUCHERTYPENAME><NARRATION>${xmlEsc(t.desc)}</NARRATION>`
+      + (debit ? line(other, p, true) + line(bank, p, false, alloc) : line(bank, p, true, alloc) + line(other, p, false)) + '</VOUCHER></TALLYMESSAGE>';
   };
   const vouchers = txns.flatMap(t => [...(t.drP > 0 ? [voucher(t, true)] : []), ...(t.crP > 0 ? [voucher(t, false)] : [])]);
   return { count: vouchers.length, xml: `<ENVELOPE><HEADER><TALLYREQUEST>Import Data</TALLYREQUEST></HEADER><BODY><IMPORTDATA><REQUESTDESC><REPORTNAME>Vouchers</REPORTNAME></REQUESTDESC><REQUESTDATA>\n${vouchers.join('\n')}\n</REQUESTDATA></IMPORTDATA></BODY></ENVELOPE>\n` };
 }
-const tallyLedgersUsed = txns => [...new Set(txns.map(t => tallyLedger(t.cat)))].sort();
+const tallyLedgersUsed = txns => [...new Set(txns.map(ledgerFor))].sort();
 async function exportTally() {
   const bank = (store.tally?.bank || '').trim();
   if (!bank) { $('#tally').open = true; $('#tally-bank').focus(); toast('Enter the name of this bank account’s ledger in Tally first.'); return; }
@@ -860,12 +883,31 @@ function renderTally() {
     row.append(span, inp); return row;
   }));
   $('#tally-bank').disabled = READONLY;
+  const parties = Object.entries(t.parties || {}).sort();
+  $('#tally-parties').replaceChildren(...(parties.length ? parties.map(([n, l]) => {
+    const row = document.createElement('div'), span = document.createElement('span'), b = document.createElement('b');
+    b.textContent = l; span.append(n + ' → ', b); row.append(span);
+    if (!READONLY) { const x = document.createElement('button'); x.type = 'button'; x.className = 'btn sm ghost'; x.dataset.party = n; x.textContent = 'Remove'; row.append(x); }
+    return row;
+  }) : [Object.assign(document.createElement('span'), { className: 'small muted', textContent: 'None yet. Entries use the ledger for their type.' })]));
+  $('#tally-party-add').hidden = READONLY;
+}
+// Suggest merchants from the open statement, most frequent first.
+function fillMerchants() {
+  const counts = {}; for (const x of S.ds?.txns || []) counts[x.name] = (counts[x.name] || 0) + 1;
+  $('#tally-merchants').replaceChildren(...Object.keys(counts).sort((a, b) => counts[b] - counts[a]).slice(0, 200).map(n => Object.assign(document.createElement('option'), { value: n })));
 }
 function readTally() {
   const ledgers = {};
   $$('#tally-map input').forEach(i => { const v = i.value.trim(); if (v) ledgers[i.dataset.cat] = v; });
-  store.tally = { bank: $('#tally-bank').value.trim(), ledgers };
+  store.tally = { bank: $('#tally-bank').value.trim(), ledgers, ...(store.tally?.parties && { parties: store.tally.parties }) };
   saveStore();
+}
+function setParty(name, ledger) {
+  readTally();
+  const parties = { ...(store.tally.parties || {}) };
+  if (ledger) parties[name.toLowerCase()] = ledger; else delete parties[name.toLowerCase()];
+  store.tally.parties = parties; saveStore(); renderTally();
 }
 
 function exportRows() {
@@ -1030,7 +1072,15 @@ function bind() {
   $('#exp-xlsx').addEventListener('click', exportXlsx);
   $('#exp-tally').addEventListener('click', exportTally);
   renderTally();
-  let tt; $('#tally').addEventListener('input', () => { clearTimeout(tt); tt = setTimeout(readTally, 500); });
+  let tt; $('#tally').addEventListener('input', e => { if (e.target.closest('#tally-party-add')) return; clearTimeout(tt); tt = setTimeout(readTally, 500); });
+  $('#tally-party-add').addEventListener('submit', e => {
+    e.preventDefault();
+    const m = $('#tally-party-name').value.trim(), l = $('#tally-party-ledger').value.trim();
+    if (!m || !l) return;
+    setParty(m, l); $('#tally-party-name').value = ''; $('#tally-party-ledger').value = ''; $('#tally-party-name').focus();
+  });
+  $('#tally-party-name').addEventListener('focus', fillMerchants);
+  $('#tally-parties').addEventListener('click', e => { const b = e.target.closest('[data-party]'); if (b) setParty(b.dataset.party, ''); });
 
   const bandRow = e => { const tr = e.target.closest('tr[data-band]'); if (tr) toggleBand(+tr.dataset.band); };
   $('#band-tbl').addEventListener('click', bandRow);

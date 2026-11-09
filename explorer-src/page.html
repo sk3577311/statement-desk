@@ -165,6 +165,8 @@ details.settings summary{cursor:pointer; font-family:var(--f-display); font-weig
 details.settings[open] summary{margin-bottom:12px}
 .tally-map{display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:8px 16px; margin-top:8px}
 .tally-row{display:grid; grid-template-columns:1fr 1fr; gap:10px; align-items:center; font-size:.85rem}
+.tally-party-add{display:flex; gap:8px; flex-wrap:wrap; margin-top:8px}
+.tally-party-add input{flex:1 1 180px; min-width:0}
 .tally-row input{min-width:0; border:1px solid var(--line); background:var(--surface); color:inherit; font:inherit; border-radius:0; padding:5px 10px; min-height:32px}
 .rules-list{display:grid; gap:6px; max-height:220px; overflow:auto}
 .rules-list div{display:flex; justify-content:space-between; gap:10px; align-items:center; border-bottom:1px solid var(--line-2); padding:4px 0; font-size:.85rem}
@@ -416,12 +418,23 @@ body{font-variant-numeric:tabular-nums lining-nums}
   <details class="panel settings" id="tally">
     <summary>Tally export settings</summary>
     <div style="display:grid; gap:16px">
-      <p class="small muted" style="margin:0">Export to Tally makes one voucher per entry: debits as Payment (ATM withdrawals as Contra), credits as Receipt. Names must match ledgers that already exist in your Tally company. Leave a box empty to use the suggested name.</p>
+      <p class="small muted" style="margin:0">Export to Tally makes one voucher per entry: debits as Payment (ATM withdrawals as Contra), credits as Receipt. Each carries the cheque or UTR number and the bank date, so bank reconciliation in Tally is already done, and a fixed ID, so importing the same month twice does not duplicate entries. Names must match ledgers that already exist in your Tally company. Leave a box empty to use the suggested name.</p>
       <div class="field">
         <label for="tally-bank">This bank account’s ledger in Tally</label>
         <input id="tally-bank" maxlength="100" placeholder="e.g. HDFC Bank A/c 1483">
       </div>
       <div><h3>Ledger for each type</h3><div class="tally-map" id="tally-map"></div></div>
+      <div>
+        <h3>Ledger for a merchant</h3>
+        <p class="small muted" style="margin:0 0 8px">For suppliers and customers with their own party ledger. These win over the ledger for the type.</p>
+        <div class="rules-list" id="tally-parties"></div>
+        <form class="tally-party-add" id="tally-party-add">
+          <input id="tally-party-name" list="tally-merchants" maxlength="200" placeholder="Merchant, as shown in the table" aria-label="Merchant">
+          <input id="tally-party-ledger" maxlength="100" placeholder="Ledger in Tally" aria-label="Ledger in Tally">
+          <button class="btn sm" type="submit">Add</button>
+          <datalist id="tally-merchants"></datalist>
+        </form>
+      </div>
     </div>
   </details>
 

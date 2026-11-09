@@ -53,7 +53,7 @@ module.exports = function authRoutes(db) {
         await db.prepare('UPDATE invites SET accepted_at = ? WHERE id = ?').run(now, invite.id);
       } else {
         const wsId = C.newId();
-        await db.prepare('INSERT INTO workspaces (id, name, kind, plan, created_at) VALUES (?, ?, ?, ?, ?)').run(wsId, b.workspaceName || (b.kind === 'firm' ? `${b.name}'s firm` : `${b.name}'s books`), b.kind, 'free', now);
+        await db.prepare('INSERT INTO workspaces (id, name, kind, plan, trial_ends_at, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(wsId, b.workspaceName || (b.kind === 'firm' ? `${b.name}'s firm` : `${b.name}'s books`), b.kind, 'free', cfg.TRIAL_DAYS ? Math.floor(now / 1000) + cfg.TRIAL_DAYS * 86400 : null, now);
         await db.prepare('INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(wsId, userId, 'owner', now);
       }
     });

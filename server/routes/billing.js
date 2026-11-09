@@ -4,7 +4,7 @@ const { z } = require('zod');
 const cfg = require('../config');
 const { safeEqual } = require('../crypto');
 const { httpError, limit } = require('../security');
-const { PLANS, effectivePlan, usage, need, audit } = require('../support');
+const { PLANS, effectivePlan, paidPlan, onTrial, usage, need, audit } = require('../support');
 
 const RZ = cfg.RAZORPAY;
 const hmac = (secret, msg) => crypto.createHmac('sha256', secret).update(msg).digest('hex');
@@ -50,7 +50,7 @@ module.exports = function billingRoutes(db, auth) {
         }
       } catch (e) { console.error(new Date().toISOString(), 'subscription sync failed:', e.message); }
     }
-    res.json({ mode: mode(), keyId: mode() === 'razorpay' ? RZ.keyId : null, plan: effectivePlan(w), selectedPlan: w.plan, status: w.sub_status, currentPeriodEnd: w.current_period_end,
+    res.json({ mode: mode(), keyId: mode() === 'razorpay' ? RZ.keyId : null, plan: effectivePlan(w), trialEndsAt: paidPlan(w).id === 'free' && onTrial(w) ? Number(w.trial_ends_at) : null, selectedPlan: w.plan, status: w.sub_status, currentPeriodEnd: w.current_period_end,
       usage: await usage(db, w.id), plans: Object.values(PLANS), canManage: req.role === 'owner' });
   });
 
@@ -63,7 +63,9 @@ module.exports = function billingRoutes(db, auth) {
     if (['active', 'authenticated', 'pending'].includes(req.ws.sub_status) && req.ws.plan === plan) throw httpError(409, `You are already on ${PLANS[plan].name}.`, 'same_plan');
     if (['active', 'authenticated', 'pending'].includes(req.ws.sub_status)) throw httpError(409, 'Cancel the current subscription before switching plans.', 'has_subscription');
     // Resuming the plan you cancelled: the new subscription starts when the already-paid period ends, so nothing is charged twice.
-    const now = Math.floor(Date.now() / 1000), resumeAt = req.ws.sub_status === 'cancelled' && req.ws.plan === plan && req.ws.current_period_end > now + 60 ? Number(req.ws.current_period_end) : null;
+    // Keeping Pro after the free trial works the same way: the first charge is on the day the trial ends.
+    const now = Math.floor(Date.now() / 1000), resumeAt = req.ws.sub_status === 'cancelled' && req.ws.plan === plan && req.ws.current_period_end > now + 60 ? Number(req.ws.current_period_end)
+      : plan === 'pro' && req.ws.trial_ends_at > now + 60 ? Number(req.ws.trial_ends_at) : null;
     if (m === 'dev') {
       const id = 'sub_dev_' + crypto.randomBytes(6).toString('hex');
       await db.prepare('UPDATE workspaces SET razorpay_sub_id = ?, pending_plan = ?, sub_status = ? WHERE id = ?').run(id, plan, 'created', req.ws.id);

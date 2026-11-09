@@ -8,7 +8,7 @@ SHOTS = os.path.join(R, 'shots'); os.makedirs(SHOTS, exist_ok=True)
 s = socket.socket(); s.bind(('127.0.0.1', 0)); PORT = s.getsockname()[1]; s.close()
 BASE = f'http://127.0.0.1:{PORT}'
 DBURL = subprocess.check_output(['node', os.path.join(R, 'pg-test-db.js'), 'create']).decode().strip()
-env = {**os.environ, 'NODE_ENV': 'test', 'PORT': str(PORT), 'APP_URL': BASE, 'DATABASE_URL': DBURL, 'SCRYPT_N': '16384', 'IP_LIMIT_SCALE': '50', 'OPERATOR_EMAILS': 'owner@firm.example'}
+env = {**os.environ, 'NODE_ENV': 'test', 'PORT': str(PORT), 'APP_URL': BASE, 'DATABASE_URL': DBURL, 'SCRYPT_N': '16384', 'IP_LIMIT_SCALE': '50', 'OPERATOR_EMAILS': 'owner@firm.example', 'TRIAL_DAYS': '0'}
 srv = subprocess.Popen(['node', os.path.join(ROOT, 'server', 'index.js')], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 for _ in range(100):
     try: urllib.request.urlopen(BASE + '/healthz'); break

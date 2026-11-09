@@ -302,6 +302,8 @@ function pageMfa() {
     h('div', { class: 'auth-foot' }, h('a', { href: '#/login' }, 'Use a different account'))));
   code.focus();
 }
+// Length of the free Pro period, from the server (TRIAL_DAYS); '' when there is none.
+function trialText() { const d = G.me?.trialDays || 0; return !d ? '' : d >= 60 ? `${Math.round(d / 30)} months` : `${d} days`; }
 function pageSignup() {
   if (G.me?.user) return afterLogin();
   const inviteToken = sessionStorage.getItem('signupInvite');
@@ -325,7 +327,8 @@ function pageSignup() {
       authFrame(h('h1', null, 'Check your email'), h('p', null, `We sent a confirmation link to ${email.value}. Open it to finish creating your account.`), h('p', { class: 'muted small' }, 'Nothing arrived? Check spam, or sign in and we can send it again.'), h('a', { class: 'btn', href: '#/login' }, 'Go to sign in'));
     } catch (e) { showErr(err, e); }
   }) }, h('h1', null, inviteToken ? 'Join your team' : 'Create your account'), err,
-    inviteToken ? h('p', { class: 'muted small' }, 'Use the email address the invitation was sent to.') : h('div', { class: 'field' }, h('span', { class: 'hint' }, 'Who are you reviewing statements for?'), seg),
+    inviteToken ? h('p', { class: 'muted small' }, 'Use the email address the invitation was sent to.') : trialText() ? h('p', { class: 'muted small', style: 'margin:0' }, `Pro is free for your first ${trialText()}. No card needed.`) : null,
+    inviteToken ? null : h('div', { class: 'field' }, h('span', { class: 'hint' }, 'Who are you reviewing statements for?'), seg),
     field('Your name', name), field('Email', email), field('Password', pw, 'At least 10 characters. A short sentence works well.'),
     inviteToken ? null : h('div', { class: 'field' }, wsLabel, wsName), btn,
     h('div', { class: 'auth-foot' }, h('a', { href: '#/login' }, 'I already have an account')));
@@ -559,6 +562,10 @@ async function pageBilling(info) {
       const btn = h('button', { class: 'btn primary block' }, `Upgrade to ${p.name}`);
       btn.addEventListener('click', busy(btn, () => checkout(wid, p, b)));
       action = btn;
+    } else if (b.canManage && current && b.trialEndsAt && b.mode !== 'off') {
+      const btn = h('button', { class: 'btn primary block' }, `Keep ${p.name} after the trial`);
+      btn.addEventListener('click', busy(btn, () => checkout(wid, p, b)));
+      action = h('div', { class: 'stack', style: 'gap:6px' }, btn, h('p', { class: 'small muted', style: 'margin:0' }, `No charge until ${fmtDay(b.trialEndsAt * 1000)}.`));
     } else if (b.canManage && current && p.id !== 'free' && b.status === 'cancelled' && b.mode !== 'off') {
       const btn = h('button', { class: 'btn primary block' }, `Resume ${p.name}`);
       btn.addEventListener('click', busy(btn, () => checkout(wid, p, b)));
@@ -579,9 +586,10 @@ async function pageBilling(info) {
     h('div', { class: 'page-head' }, h('h1', null, 'Plan & billing')),
     b.mode === 'dev' ? h('div', { class: 'banner' }, h('span', { class: 'pill warn' }, 'Test mode'), 'Payments are simulated because Razorpay keys are not configured. No money moves.') : null,
     b.mode === 'off' ? h('div', { class: 'banner' }, 'Payments are not set up yet. Contact support to upgrade.') : null,
-    h('section', { class: 'panel stack' }, h('div', { class: 'spread' }, h('h2', null, `You are on ${b.plan.name}`), b.status ? h('span', { class: 'pill' + (paid ? ' good' : ' warn') }, b.status) : null),
+    h('section', { class: 'panel stack' }, h('div', { class: 'spread' }, h('h2', null, `You are on ${b.plan.name}`), b.trialEndsAt ? h('span', { class: 'pill good' }, 'free trial') : b.status ? h('span', { class: 'pill' + (paid ? ' good' : ' warn') }, b.status) : null),
       h('div', { class: 'grid2' }, meter(b.usage.books, b.plan.books, nouns(info.workspace).Many), meter(b.usage.seats, b.plan.seats, 'Seats (members + invitations)')),
-      b.status === 'cancelled' && b.plan.id !== 'free' ? h('p', { class: 'small muted', style: 'margin:0' }, `Cancelled. You keep ${b.plan.name} until ${fmtDay(b.currentPeriodEnd * 1000)}, then move to Free.`)
+      b.trialEndsAt ? h('p', { class: 'small muted', style: 'margin:0' }, `${b.plan.name} is free until ${fmtDay(b.trialEndsAt * 1000)}. After that you move to Free unless you choose a plan. Nothing is deleted either way.`)
+      : b.status === 'cancelled' && b.plan.id !== 'free' ? h('p', { class: 'small muted', style: 'margin:0' }, `Cancelled. You keep ${b.plan.name} until ${fmtDay(b.currentPeriodEnd * 1000)}, then move to Free.`)
         : b.currentPeriodEnd && paid ? h('p', { class: 'small muted', style: 'margin:0' }, `Current period ends ${fmtDay(b.currentPeriodEnd * 1000)}.`) : null, cancel ? h('div', null, cancel) : null,
       !b.canManage ? h('p', { class: 'small muted', style: 'margin:0' }, 'Only owners can change the plan.') : null),
     h('div', { class: 'plans' }, cards),
@@ -742,12 +750,13 @@ function pageHome() {
   const feat = (i, t, p) => h('div', { class: 'lp-card' }, ico(i), h('h3', null, t), h('p', null, p));
   const step = (n, t, p) => h('li', { class: 'lp-step' }, h('span', { class: 'lp-n' }, n), h('h3', null, t), h('p', null, p));
   const plan = (name, price, blurb, items, featured) => h('div', { class: 'lp-plan' + (featured ? ' feat' : '') },
-    featured ? h('span', { class: 'lp-flag' }, 'Most popular') : null,
+    featured ? h('span', { class: 'lp-flag' }, trial ? `Free for ${trial}` : 'Most popular') : null,
     h('h3', null, name), h('p', { class: 'lp-pb' }, blurb),
     h('div', { class: 'lp-price' }, price, h('span', null, price === '₹0' ? ' forever' : ' / month')),
     h('ul', null, items.map(i => h('li', null, tick.cloneNode(true), i))),
     h('a', { class: 'lp-btn ' + (featured ? 'solid' : 'line'), href: '#/signup' }, price === '₹0' ? 'Start free' : 'Get ' + name));
   const faq = (q, a) => h('details', { class: 'lp-q' }, h('summary', null, q), h('p', null, a));
+  const trial = trialText();
 
   const page = h('div', { class: 'lp' },
     h('header', { class: 'lp-nav' }, h('div', { class: 'lp-wrap lp-nav-in' },
@@ -760,7 +769,7 @@ function pageHome() {
         h('h1', null, 'Monthly statement review, ', h('em', null, 'on autopilot.')),
         h('p', { class: 'lp-sub' }, 'On-device AI sorts every transaction, flags duplicates and unusual payments, writes your review notes and moves each client along the board. Built for accounting firms that review hundreds of statements a month.'),
         h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free'), jump('how', 'See how it works', 'lp-btn line lg')),
-        h('p', { class: 'lp-fine' }, 'Free plan available. No card needed.'),
+        h('p', { class: 'lp-fine' }, trial ? `Pro free for your first ${trial}. No card needed.` : 'Free plan available. No card needed.'),
         h('div', { class: 'lp-shot', role: 'img', 'aria-label': 'Preview of the Statement Desk review screen with sample data' },
           h('div', { class: 'lp-bar' }, h('i', null), h('i', null), h('i', null), h('span', null, 'statementdesk · March review')),
           h('div', { class: 'lp-app' },
@@ -798,7 +807,7 @@ function pageHome() {
           h('div', { class: 'lp-box' }, h('h3', null, 'Saved to your workspace'), h('ul', null, ['Merchant-name rules', 'Your own-account keywords', 'Client names and status', 'Counts and file types'].map(t => h('li', null, t))))))),
       h('section', { class: 'lp-sec alt', id: 'pricing' }, h('div', { class: 'lp-wrap' },
         h('p', { class: 'lp-eyebrow' }, 'Pricing'), h('h2', null, 'Simple plans that scale with your clients'),
-        h('p', { class: 'lp-lead' }, 'Start free. Upgrade when you add clients or teammates.'),
+        h('p', { class: 'lp-lead' }, trial ? `Every new workspace gets Pro free for the first ${trial}, so you can try it on real clients. Keep it, or stay on Free.` : 'Start free. Upgrade when you add clients or teammates.'),
         h('div', { class: 'lp-plans' },
           plan('Free', '₹0', 'One book, one person.', ['1 client book', '1 seat', 'AI autopilot', 'Exception flags']),
           plan('Pro', '₹499', 'For small teams and freelancers.', ['15 client books', '3 seats', 'Everything in Free', 'Audit trail'], true),
@@ -809,6 +818,7 @@ function pageHome() {
         faq('Does the AI send my statements to an AI company?', 'No. The model runs inside your browser and learns from your saved merchant rules. No statement data reaches us or any AI provider.'),
         faq('Which file types are supported?', 'PDF, CSV and Excel statements.'),
         faq('Can I invite my team?', 'Yes. Pro includes 3 seats and Firm includes 15. Staff only see the books assigned to them.'),
+        trial ? faq('What happens when the free Pro period ends?', `Nothing is charged automatically. After ${trial} you move to Free unless you choose a plan, and your books and rules stay as they are.`) : null,
         faq('Can I change plans later?', 'Yes. Upgrade or cancel from your account at any time.'))),
       h('section', { class: 'lp-final' }, h('div', { class: 'lp-wrap' },
         h('h2', null, 'Make this month’s review the easy one'),

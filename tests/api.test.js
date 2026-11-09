@@ -17,7 +17,7 @@ const testDb = require('./pg-test-db');
 before(async () => {
   dbUrl = await testDb.create();
   proc = spawn(process.execPath, [path.join(__dirname, '..', 'server', 'index.js')], {
-    env: { ...process.env, NODE_ENV: 'test', PORT: String(PORT), APP_URL: BASE, DATABASE_URL: dbUrl, SCRYPT_N: '16384', RAZORPAY_WEBHOOK_SECRET: WEBHOOK_SECRET, OPERATOR_EMAILS: 'ops@example.com', IP_LIMIT_SCALE: '50' },
+    env: { ...process.env, NODE_ENV: 'test', PORT: String(PORT), APP_URL: BASE, DATABASE_URL: dbUrl, SCRYPT_N: '16384', RAZORPAY_WEBHOOK_SECRET: WEBHOOK_SECRET, OPERATOR_EMAILS: 'ops@example.com', IP_LIMIT_SCALE: '50', TRIAL_DAYS: '0' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   proc.stderr.on('data', d => process.stderr.write(d));
@@ -278,7 +278,8 @@ test('rules: optimistic concurrency and size/shape validation', async () => {
   assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, nameRules: { x: 'not-a-category' } } })).status, 400);
   assert.deepEqual((await c.get(`/api/w/${c.ws}/books/${b}/rules`)).data.doc, doc);
   assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, overrides: { '2026-09-01|0|1762|UPI/DR/123/STARBUCKS': 'purchase' } } })).status, 400, 'statement lines refused');
-  const tally = { bank: 'HDFC Bank A/c', ledgers: { income: 'Professional Fees' } };
+  const tally = { bank: 'HDFC Bank A/c', ledgers: { income: 'Professional Fees' }, parties: { 'sharma traders': 'Sharma Traders (Creditor)' } };
+  assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, tally: { ...tally, parties: { x: 'y'.repeat(101) } } } })).status, 400, 'over-long party ledger refused');
   assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, tally: { ...tally, ledgers: { salary: 'x' } } } })).status, 400, 'unknown type in Tally map refused');
   assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, tally } })).status, 200);
   assert.deepEqual((await c.get(`/api/w/${c.ws}/books/${b}/rules`)).data.doc.tally, tally, 'Tally ledger names saved');
@@ -290,6 +291,21 @@ test('plan limits enforced on the server', async () => {
   const r = await c.post(`/api/w/${c.ws}/books`, { name: 'Two' });
   assert.equal(r.status, 402); assert.equal(r.data.code, 'plan_limit');
   assert.equal((await c.post(`/api/w/${c.ws}/invites`, { email: 'friend@example.com', role: 'viewer' })).status, 402, 'free plan has one seat');
+});
+
+test('free Pro trial: Pro limits until it ends, then Free', async () => {
+  const c = await account('trial@example.com', { kind: 'personal' });
+  assert.equal((await new Client().get('/api/me')).data.trialDays, 0, 'trial length is public for the landing page');
+  const pg = new (require('pg').Client)({ connectionString: dbUrl }); await pg.connect();
+  const end = Math.floor(Date.now() / 1000) + 30 * 86400;
+  await pg.query('UPDATE workspaces SET trial_ends_at = $1 WHERE id = $2', [end, c.ws]);
+  assert.equal((await c.get(`/api/w/${c.ws}`)).data.plan.id, 'pro');
+  assert.equal((await c.get(`/api/w/${c.ws}/billing`)).data.trialEndsAt, end);
+  for (const name of ['One', 'Two']) assert.equal((await c.post(`/api/w/${c.ws}/books`, { name })).status, 200, 'trial gets Pro limits');
+  await pg.query('UPDATE workspaces SET trial_ends_at = $1 WHERE id = $2', [end - 31 * 86400, c.ws]);
+  await pg.end();
+  assert.equal((await c.get(`/api/w/${c.ws}`)).data.plan.id, 'free', 'trial over: Free');
+  assert.equal((await c.post(`/api/w/${c.ws}/books`, { name: 'Three' })).status, 402);
 });
 
 test('Razorpay webhook: signature required, duplicates ignored, stale events ignored', async () => {

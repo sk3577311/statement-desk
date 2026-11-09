@@ -135,6 +135,11 @@ CREATE TABLE webhook_events (
   received_at BIGINT NOT NULL
 );
 ` },
+  // Pro free for the first months: new workspaces get it at signup; existing Free ones get it from today.
+  { id: 2, name: 'pro trial', sql: `
+ALTER TABLE workspaces ADD COLUMN trial_ends_at BIGINT;
+UPDATE workspaces SET trial_ends_at = EXTRACT(EPOCH FROM now())::bigint + 90 * 86400 WHERE plan = 'free';
+` },
 ];
 
 // SQL is written with ? placeholders; Postgres wants $1, $2, ... (no query here contains a literal ?).

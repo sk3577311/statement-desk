@@ -43,6 +43,8 @@ module.exports = {
   SMTP_URL: env.SMTP_URL || '',
   BREVO_API_KEY: env.BREVO_API_KEY || '',
   RESEND_API_KEY: env.RESEND_API_KEY || '',
+  // Days of free Pro for each new workspace; 0 turns the trial off.
+  TRIAL_DAYS: Math.max(0, Number(env.TRIAL_DAYS ?? 90)),
   MAIL_FROM: env.MAIL_FROM || 'Statement Desk <no-reply@localhost>',
   RAZORPAY: {
     keyId: env.RAZORPAY_KEY_ID || '',

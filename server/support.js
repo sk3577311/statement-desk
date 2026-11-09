@@ -10,12 +10,14 @@ const PLANS = {
   firm: { id: 'firm', name: 'Firm', priceInr: 2499, books: 150, seats: 15, blurb: 'Up to 150 client books and 15 staff.' },
 };
 const PAID_OK = new Set(['active', 'authenticated', 'pending']); // pending = retrying a failed charge; keep access during retries
-function effectivePlan(ws) {
+const onTrial = ws => !!ws.trial_ends_at && ws.trial_ends_at * 1000 > Date.now(); // trial_ends_at is in seconds, like current_period_end
+function paidPlan(ws) {
   if (ws.plan === 'free') return PLANS.free;
   if (PAID_OK.has(ws.sub_status)) return PLANS[ws.plan] || PLANS.free;
   if (ws.sub_status === 'cancelled' && ws.current_period_end && ws.current_period_end * 1000 > Date.now()) return PLANS[ws.plan] || PLANS.free;
   return PLANS.free;
 }
+function effectivePlan(ws) { const p = paidPlan(ws); return p.id === 'free' && onTrial(ws) ? PLANS.pro : p; }
 async function usage(db, wsId) {
   const books = (await db.prepare('SELECT COUNT(*) n FROM books WHERE workspace_id = ? AND archived_at IS NULL').get(wsId)).n;
   const members = (await db.prepare('SELECT COUNT(*) n FROM memberships WHERE workspace_id = ?').get(wsId)).n;
@@ -117,4 +119,4 @@ async function deliver(to, subject, text) {
   if (!cfg.isTest) console.log(`\n[mail to ${to}] ${subject}\n${text}\n`);
 }
 
-module.exports = { PLANS, effectivePlan, usage, ROLE_RANK, can, loadWorkspace, need, bookFor, audit, sendMail, outbox };
+module.exports = { PLANS, effectivePlan, paidPlan, onTrial, usage, ROLE_RANK, can, loadWorkspace, need, bookFor, audit, sendMail, outbox };

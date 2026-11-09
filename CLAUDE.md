@@ -9,7 +9,7 @@ Multi-tenant SaaS for monthly bank-statement review (accounting firms + individu
 - Tests need Postgres: each run creates and drops its own `sd_test_*` database via `TEST_DATABASE_ADMIN_URL` (default `postgres://postgres@127.0.0.1:5432/postgres`).
 - `npm run test:api` — security/API + demo-seed tests (node:test). Must stay green.
 - `npm run test:e2e` — browser journey (Python Playwright). Needs `pip install playwright && python -m playwright install chromium`.
-- `npm run test:explorer` — offline explorer regression (53 checks). Regenerate fixtures with `python3 tests/explorer/gen_tests.py`.
+- `npm run test:explorer` — offline explorer regression (54 checks). Regenerate fixtures with `python3 tests/explorer/gen_tests.py`.
 
 ## Non-negotiable rules
 1. **Statement data never reaches the server.** No transaction lines, amounts, balances, descriptions or reference numbers in any request, log or table. Only merchant-name rules, own-account keywords, counts and file types. `PUT /rules` rejects per-entry overrides; `tests/e2e.py` dumps every table and checks for statement text. Keep both.

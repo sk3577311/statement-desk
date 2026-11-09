@@ -127,9 +127,21 @@ with sync_playwright() as p:
     tx = page.evaluate("""() => { const T = window.__bte.S.ds.txns, { xml, count } = window.__bte.tallyXml(T, 'Bank & Co');
       const doc = new DOMParser().parseFromString(xml, 'application/xml'), v = [...doc.querySelectorAll('VOUCHER')];
       return { ok: !doc.querySelector('parsererror'), count, want: T.filter(t => t.drP > 0).length + T.filter(t => t.crP > 0).length,
-        balanced: v.every(x => Math.abs([...x.querySelectorAll('AMOUNT')].reduce((s, a) => s + +a.textContent, 0)) < 0.005),
+        balanced: v.every(x => Math.abs([...x.children].filter(c => c.tagName === 'ALLLEDGERENTRIES.LIST').reduce((s, c) => s + +[...c.children].find(k => k.tagName === 'AMOUNT').textContent, 0)) < 0.005),
         bank: v.every(x => [...x.querySelectorAll('LEDGERNAME')].some(l => l.textContent === 'Bank & Co')) }; }""")
     check('Tally XML: well-formed, one balanced voucher per entry', tx['ok'] and tx['count'] == tx['want'] and tx['balanced'] and tx['bank'], json.dumps(tx))
+    tx = page.evaluate("""() => { const B = window.__bte, T = B.S.ds.txns, saved = B.store.tally;
+      const ids = xml => [...new DOMParser().parseFromString(xml, 'application/xml').querySelectorAll('VOUCHER')].map(x => x.getAttribute('REMOTEID'));
+      const a = B.tallyXml(T, 'Bank & Co').xml, first = ids(a), again = ids(B.tallyXml(T, 'Bank & Co').xml);
+      const doc = new DOMParser().parseFromString(a, 'application/xml'), v = [...doc.querySelectorAll('VOUCHER')];
+      const allocOk = v.every(x => { const al = x.querySelectorAll('BANKALLOCATIONS\\\\.LIST'); if (al.length !== 1) return false;
+        const line = al[0].parentNode; return line.querySelector('LEDGERNAME').textContent === 'Bank & Co' && [...al[0].children].find(k => k.tagName === 'AMOUNT').textContent === [...line.children].find(k => k.tagName === 'AMOUNT').textContent && x.querySelector('GUID').textContent === x.getAttribute('REMOTEID'); });
+      const upi = T.find(t => /UPI/.test(t.desc)), utr = upi && v[T.slice(0, T.indexOf(upi)).reduce((n, t) => n + (t.drP > 0) + (t.crP > 0), 0)].querySelector('INSTRUMENTNUMBER')?.textContent;
+      B.store.tally = { bank: 'Bank & Co', ledgers: {}, parties: { [upi.name.toLowerCase()]: 'Party X' } };
+      const party = [...new DOMParser().parseFromString(B.tallyXml([upi], 'Bank & Co').xml, 'application/xml').querySelectorAll('LEDGERNAME')].map(l => l.textContent);
+      B.store.tally = saved;
+      return { unique: new Set(first).size === first.length, stable: JSON.stringify(first) === JSON.stringify(again), allocOk, utr, desc: upi?.desc, party }; }""")
+    check('Tally: stable unique voucher IDs, bank allocation with UTR, merchant ledger wins', tx['unique'] and tx['stable'] and tx['allocOk'] and tx['utr'] and tx['utr'] in tx['desc'] and 'Party X' in tx['party'], json.dumps(tx))
     names = page.evaluate("() => window.__bte.S.ds.txns.filter(t => !t.nameCol).slice(0, 400).map(t => t.name)")
     check('derived names drop UPI refs/handles/IFSC', all('@' not in x and not any(ch.isdigit() for ch in x[:12]) for x in names if x != 'ATM withdrawal'), ', '.join(sorted(set(names))[:12]))
     # manual correction + remember rule

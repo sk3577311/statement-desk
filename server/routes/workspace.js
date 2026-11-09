@@ -216,8 +216,8 @@ module.exports = function workspaceRoutes(db, auth) {
       // Statement lines never reach the server: per-entry overrides must stay in the browser.
       overrides: z.record(z.string(), z.never()).default({}),
       selfKw: z.string().max(2000),
-      // Tally ledger names the firm chose (bank ledger, one ledger per type). Names only, no statement data.
-      tally: z.object({ bank: z.string().max(100), ledgers: z.partialRecord(z.enum(CATS), z.string().max(100)) }).optional(),
+      // Tally ledger names the firm chose (bank ledger, one per type, one per merchant). Names only, no statement data.
+      tally: z.object({ bank: z.string().max(100), ledgers: z.partialRecord(z.enum(CATS), z.string().max(100)), parties: z.record(z.string().min(1).max(200), z.string().min(1).max(100)).optional() }).optional(),
     }),
   });
   r.put('/books/:bid/rules', need('rules.update'), async (req, res) => {
