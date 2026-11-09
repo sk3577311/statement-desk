@@ -320,12 +320,106 @@ function applyNames(ds) {
   reclassify(ds);
 }
 function reclassify(ds) {
+  for (const t of ds.txns) { const c = classify(t); t.cat = c.cat; t.catSrc = c.src; t.conf = null; }
+  autopilot(ds);
   for (const t of ds.txns) {
-    const c = classify(t);
-    t.cat = c.cat; t.catSrc = c.src;
     t.search = [t.name, t.desc, t.date.iso, t.date.label, `${String(t.date.d).padStart(2, '0')}/${String(t.date.m).padStart(2, '0')}/${t.date.y}`,
       `${String(t.date.d).padStart(2, '0')}-${String(t.date.m).padStart(2, '0')}-${t.date.y}`, (t.amtP / PAISE).toFixed(2), FMT.format(t.amtP / PAISE), CATS[t.cat].label].join(' ').toLowerCase();
   }
+}
+
+
+/* ---------------------------------------------------------------- on-device AI (Autopilot)
+   Everything below runs in this browser. Nothing it reads or works out is sent anywhere. */
+const CAT_DIR = Object.fromEntries(RULES.map(r => [r.cat, r.dir]));
+const words = s => [...new Set(String(s).toUpperCase().split(/[^A-Z]+/).filter(w => w.length >= 3 && !NOISE.has(w)))];
+// Naive Bayes over narration words. It learns from this book's saved merchant rules and from every entry in this
+// statement that a rule already placed, then labels what the rules could not.
+// ponytail: bag-of-words NB, good at merchant-name variants; swap for a small on-device embedding model if that stops being enough.
+function trainModel(ds) {
+  const m = { n: 0, cats: {}, vocab: new Set() };
+  const add = (ws, cat, w) => { const c = m.cats[cat] ||= { n: 0, total: 0, t: {} }; m.n += w; c.n += w; for (const x of ws) { c.t[x] = (c.t[x] || 0) + w; c.total += w; m.vocab.add(x); } };
+  for (const [name, cat] of Object.entries(store.nameRules)) if (CATS[cat] && cat !== 'unknown') add(words(name), cat, 3);
+  for (const t of ds.txns) if (t.cat !== 'unknown') add([...words(t.name + ' ' + t.desc), 'DIR_' + t.dir], t.cat, 1);
+  return m;
+}
+function predict(m, t) {
+  const own = new Set(words(t.name)), ws = [...new Set([...own, ...words(t.desc)]), 'DIR_' + t.dir], V = m.vocab.size + 1;
+  const scores = [];
+  for (const [cat, c] of Object.entries(m.cats)) {
+    if (CAT_DIR[cat] && CAT_DIR[cat] !== '*' && CAT_DIR[cat] !== t.dir) continue;
+    let lp = Math.log(c.n / m.n), hits = 0;
+    for (const x of ws) { const k = c.t[x] || 0; if (k && own.has(x)) hits++; lp += Math.log((k + 1) / (c.total + V)); }
+    scores.push({ cat, lp, hits });
+  }
+  if (!scores.length) return null;
+  const top = Math.max(...scores.map(x => x.lp)), z = scores.reduce((s, x) => s + Math.exp(x.lp - top), 0);
+  const best = scores.find(x => x.lp === top), conf = 1 / z;
+  return best.hits && conf >= 0.6 ? { cat: best.cat, conf } : null; // no shared merchant-name word = no evidence, so no guess
+}
+const median = a => { const b = a.slice().sort((x, y) => x - y), i = b.length >> 1; return b.length % 2 ? b[i] : (b[i - 1] + b[i]) / 2; };
+function autopilot(ds) {
+  const m = trainModel(ds);
+  ds.ai = { suggested: 0, watch: [] };
+  if (m.n) for (const t of ds.txns) {
+    if (t.cat !== 'unknown') continue;
+    const p = predict(m, t);
+    if (p) { t.cat = p.cat; t.catSrc = 'ai'; t.conf = p.conf; ds.ai.suggested++; }
+  }
+  // Things a reviewer should look at. Kept separate from parsing flags so filters behave as before.
+  const W = ds.ai.watch, seen = new Map();
+  for (const t of ds.txns) {
+    if (t.amtP < 500 * PAISE) continue;
+    const k = t.dir + '|' + t.amtP + '|' + t.name.toLowerCase(), prev = seen.get(k);
+    if (prev && t.date.ord - prev.date.ord <= 2) W.push({ t, kind: 'dup', text: `Possible duplicate of the ${prev.date.label} entry` });
+    seen.set(k, t);
+  }
+  const spend = ds.txns.filter(t => t.drP && CATS[t.cat].spend), debits = spend.map(t => t.drP); // transfers and card bills are big by nature
+  if (debits.length >= 8) {
+    const med = median(debits), mad = median(debits.map(x => Math.abs(x - med))) * 1.4826 || med;
+    spend.filter(t => t.drP >= 10000 * PAISE && t.drP > med + 8 * mad).sort((a, b) => b.drP - a.drP).slice(0, 5)
+      .forEach(t => W.push({ t, kind: 'big', text: `About ${Math.round(t.drP / med)}× a typical debit` }));
+  }
+  ds.txns.filter(t => t.crP >= 50000 * PAISE && t.cat === 'unknown').forEach(t => W.push({ t, kind: 'credit', text: 'Large credit with no known source' }));
+  return ds.ai;
+}
+function reviewNotes(ds) {
+  const n = ds.txns.length, unk = ds.txns.filter(t => t.cat === 'unknown').length;
+  const totCr = ds.txns.reduce((s, t) => s + t.crP, 0), totDr = ds.txns.reduce((s, t) => s + t.drP, 0);
+  const rec = ds.opening == null || ds.closing == null ? 'Reconciliation not possible (no balance column).'
+    : ds.closing === ds.opening + totCr - totDr ? 'Balances reconcile.' : `Balances do NOT reconcile (difference ${money(ds.closing - (ds.opening + totCr - totDr))}).`;
+  const by = {};
+  ds.txns.filter(t => t.drP && CATS[t.cat].spend).forEach(t => { const b = by[t.name] ||= { p: 0, n: 0 }; b.p += t.drP; b.n++; });
+  const top = Object.entries(by).sort((a, b) => b[1].p - a[1].p).slice(0, 5).map(([k, v]) => `${k} ${money(v.p)} (${v.n})`);
+  const w = ds.ai.watch, cnt = k => w.filter(x => x.kind === k).length;
+  const lines = [
+    `Review notes: ${ds.fileName || 'statement'}${n ? `, ${ds.txns[0].date.label} – ${ds.txns[n - 1].date.label}` : ''}`,
+    `• ${n} transactions; ${n ? Math.round((n - unk) / n * 100) : 0}% classified automatically${ds.ai.suggested ? ` (${ds.ai.suggested} by on-device AI)` : ''}.`,
+    `• ${rec}${ds.breaks ? ` Balance chain breaks at ${ds.breaks} entr${ds.breaks === 1 ? 'y' : 'ies'}.` : ''}`,
+    `• Credits ${money(totCr)}, debits ${money(totDr)}.`,
+    top.length ? `• Top spending: ${top.join('; ')}.` : '',
+    w.length ? `• Needs a look: ${[cnt('dup') && `${cnt('dup')} possible duplicate(s)`, cnt('big') && `${cnt('big')} unusually large debit(s)`, cnt('credit') && `${cnt('credit')} large unexplained credit(s)`].filter(Boolean).join(', ')}.` : '• Nothing unusual found.',
+    unk ? `• ${unk} entr${unk === 1 ? 'y' : 'ies'} still unclassified.` : '',
+  ];
+  return lines.filter(Boolean).join('\n');
+}
+function renderAutopilot() {
+  const ds = S.ds, el = $('#autopilot'); if (!ds || !el) return;
+  const n = ds.txns.length, unk = ds.txns.filter(t => t.cat === 'unknown').length, ai = ds.ai, auto = n ? Math.round((n - unk) / n * 100) : 0;
+  const kindLbl = { dup: 'Duplicate?', big: 'Unusual', credit: 'Unexplained' };
+  el.innerHTML = `<div class="ap-head"><div><span class="ap-badge"><span class="ap-spark" aria-hidden="true"></span>Autopilot</span>
+      <h2>${auto}% sorted automatically</h2>
+      <p class="small muted">On-device AI learns from this book’s rules and labels the rest. It runs in your browser; nothing is uploaded.</p></div>
+    <div class="ap-meter" role="img" aria-label="${auto}% classified"><span style="width:${auto}%"></span></div></div>
+    <div class="ap-grid">
+      <div class="ap-card"><b>${ai.suggested}</b><span>AI suggestion${ai.suggested === 1 ? '' : 's'}</span>
+        ${ai.suggested && !READONLY ? `<button class="btn sm primary" data-act="ai-accept">Accept and remember</button>` : ''}
+        ${ai.suggested ? `<button class="btn sm ghost" data-act="ai-show">Show them</button>` : ''}</div>
+      <div class="ap-card"><b>${ai.watch.length}</b><span>Thing${ai.watch.length === 1 ? '' : 's'} to check</span></div>
+      <div class="ap-card"><b>${unk}</b><span>Still unclassified</span>${unk ? `<button class="btn sm ghost" data-act="ai-unk">Show them</button>` : ''}</div>
+      <div class="ap-card"><b>Notes</b><span>Review summary, written for you</span><button class="btn sm" data-act="ai-notes">Copy review notes</button></div>
+    </div>
+    ${ai.watch.length ? `<ul class="ap-watch">${ai.watch.slice(0, 8).map(x => `<li><span class="ap-k ${x.kind}">${kindLbl[x.kind]}</span><span class="num">${x.t.date.label}</span><b>${esc(x.t.name)}</b><span class="num">${money(x.t.amtP)}</span><span class="small muted">${esc(x.text)}</span><button class="btn sm ghost" data-act="ai-find" data-id="${x.t.id}">Find</button></li>`).join('')}</ul>` : ''}`;
 }
 
 /* ---------------------------------------------------------------- PDF extraction */
@@ -511,6 +605,7 @@ function eligible(t) {
   if (S.basis === 'cr' && !t.crP) return false;
   if (S.cat !== 'all' && t.cat !== S.cat) return false;
   if (S.issuesOnly && !t.flags.length) return false;
+  if (S.aiOnly && t.catSrc !== 'ai') return false;
   if (S.q) { const parts = S.q.toLowerCase().split(/\s+/).filter(Boolean); if (!parts.every(p => t.search.includes(p))) return false; }
   return true;
 }
@@ -532,7 +627,7 @@ function chartBase() {
 function renderAll() {
   if (!S.ds) return;
   renderPeriod(); renderAlerts(); renderTiles(); renderCatOptions();
-  renderBands(); renderTable(); renderInsights(); renderTypeTable();
+  renderBands(); renderTable(); renderInsights(); renderTypeTable(); renderAutopilot();
 }
 function renderPeriod() {
   const t = S.ds.txns, el = $('#period');
@@ -629,7 +724,7 @@ function renderTable() {
   set.sort((a, b) => { const x = sortVal(a, key), y = sortVal(b, key); return (x < y ? -1 : x > y ? 1 : a.id - b.id) * (asc ? 1 : -1); });
   $$('#tx-tbl th button').forEach(b => { b.querySelector('span').textContent = b.dataset.sort === key ? (asc ? '▲' : '▼') : ''; b.closest('th').setAttribute('aria-sort', b.dataset.sort === key ? (asc ? 'ascending' : 'descending') : 'none'); });
   const cr = set.reduce((s, t) => s + t.crP, 0), dr = set.reduce((s, t) => s + t.drP, 0);
-  const filtersOn = S.band != null || S.dir !== 'all' || S.basis !== 'txn' || S.cat !== 'all' || S.q || S.issuesOnly;
+  const filtersOn = S.band != null || S.dir !== 'all' || S.basis !== 'txn' || S.cat !== 'all' || S.q || S.issuesOnly || S.aiOnly;
   $('#tx-totals').innerHTML = `<span><b class="num">${set.length.toLocaleString('en-IN')}</b> ${filtersOn ? 'matching' : ''} transaction${set.length === 1 ? '' : 's'}</span><span>Credits <b class="num cr">${money(cr)}</b></span><span>Debits <b class="num dr">${money(dr)}</b></span><span>Net <b class="num">${money(cr - dr)}</b></span>${filtersOn ? '<button class="btn sm ghost" data-act="clear-all">Clear all filters</button>' : ''}`;
   const size = S.pageSize || set.length || 1, pages = Math.max(1, Math.ceil(set.length / size));
   if (S.page >= pages) S.page = pages - 1;
@@ -640,7 +735,7 @@ function renderTable() {
     <td class="date">${t.date.label}</td>
     <td class="name">${esc(t.name)}${t.flags.map(f => `<span class="flag" title="${f === 'chain' ? 'Balance differs from expected by ' + money(t.chainDiff) : 'Row has both a credit and a debit'}">${flagLbl[f]}</span>`).join('')}</td>
     <td class="desc">${esc(t.desc)}</td>
-    <td><select class="cat-sel ${t.catSrc !== 'auto' ? 'manual' : ''}" data-id="${t.id}"${READONLY ? ' disabled' : ''} aria-label="Type for ${esc(t.name)}">${opts(t.cat)}</select></td>
+    <td><select class="cat-sel ${t.catSrc === 'ai' ? 'ai' : t.catSrc !== 'auto' ? 'manual' : ''}" data-id="${t.id}"${READONLY ? ' disabled' : ''} aria-label="Type for ${esc(t.name)}"${t.catSrc === 'ai' ? ` title="Suggested by on-device AI, ${Math.round(t.conf * 100)}% sure"` : ''}>${opts(t.cat)}</select>${t.catSrc === 'ai' ? `<span class="ai-tag" title="Suggested by on-device AI">AI ${Math.round(t.conf * 100)}%</span>` : ''}</td>
     <td class="r num cr">${plain(t.crP)}</td><td class="r num dr">${plain(t.drP)}</td>
     <td class="r num">${plain(basisAmt(t))}</td><td class="r num">${t.balP == null ? '' : FMT.format(t.balP / PAISE)}</td></tr>`).join('')
     : `<tr><td colspan="8" class="empty">No transactions match these filters.</td></tr>`;
@@ -784,7 +879,7 @@ function setStatus(kind, html) {
   el.className = 'status ' + kind; el.hidden = false;
   el.innerHTML = (kind === 'busy' ? '<span class="spinner" aria-hidden="true"></span>' : '') + `<div>${html}</div>`;
 }
-function resetFilters() { Object.assign(S, { dir: 'all', basis: 'txn', cat: 'all', q: '', band: null, issuesOnly: false, page: 0, sort: { key: 'date', asc: true } }); syncControls(); }
+function resetFilters() { Object.assign(S, { dir: 'all', basis: 'txn', cat: 'all', q: '', band: null, issuesOnly: false, aiOnly: false, page: 0, sort: { key: 'date', asc: true } }); syncControls(); }
 function syncControls() {
   $$('#dir button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === S.dir)));
   $('#basis').value = S.basis; $('#q').value = S.q; $('#issues-only').checked = S.issuesOnly; $('#spend-only').checked = S.spendOnly;
@@ -818,7 +913,7 @@ async function processSelected() {
     }
     const warn = (ds.breaks || ds.issues.skipped.length || (ds.opening != null && ds.closing != null && ds.closing !== ds.opening + ds.txns.reduce((s, t) => s + t.crP - t.drP, 0))) ? ' Some checks need your attention; see the notes below.' : '';
     const ext = (file.name.match(/\.([a-z0-9]+)$/i) || [])[1]?.toLowerCase();
-    host()?.log('statement_opened', ds.txns.length, ['xlsx', 'xls', 'csv', 'pdf'].includes(ext) ? ext : 'other');
+    host()?.log('statement_opened', ds.txns.length, ['xlsx', 'xls', 'csv', 'pdf'].includes(ext) ? ext : 'other', ds.txns.length ? ds.txns[ds.txns.length - 1].date.iso.slice(0, 7) : undefined);
     setStatus('ok', `<b>Imported ${ds.txns.length.toLocaleString('en-IN')} transactions</b> from ${esc(file.name)}${ds.sheet && ds.sheets.length > 1 ? ` (sheet “${esc(ds.sheet)}”)` : ''}.${warn}`);
   } catch (e) {
     console.error(e);
@@ -885,6 +980,14 @@ function bind() {
     else if (act === 'clear-all') { resetFilters(); rerender(); }
     else if (act === 'prev') { S.page--; renderTable(); }
     else if (act === 'next') { S.page++; renderTable(); }
+    else if (act === 'ai-accept') {
+      let n = 0;
+      for (const t of S.ds.txns) if (t.catSrc === 'ai' && !store.nameRules[t.name.toLowerCase()]) { store.nameRules[t.name.toLowerCase()] = t.cat; n++; }
+      saveStore(); reclassify(S.ds); rerender(); renderRules(); toast(`${n} merchant rule${n === 1 ? '' : 's'} learned. Future statements will be sorted the same way.`);
+    }
+    else if (act === 'ai-show' || act === 'ai-unk') { resetFilters(); if (act === 'ai-show') S.aiOnly = true; else S.cat = 'unknown'; syncControls(); renderCatOptions(); rerender(); $('#tx-h').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    else if (act === 'ai-find') { const t = S.ds.txns[+a.dataset.id]; resetFilters(); S.q = t.name; syncControls(); rerender(); $('#tx-h').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+    else if (act === 'ai-notes') navigator.clipboard.writeText(reviewNotes(S.ds)).then(() => toast('Review notes copied. Paste them into your working papers or an email.'), () => toast('Could not copy. Your browser blocked the clipboard.'));
     else if (act === 'show-issues') { resetFilters(); S.issuesOnly = true; syncControls(); rerender(); $('#tx-h').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
   });
 
@@ -925,7 +1028,7 @@ function bind() {
   matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', recolor);
   new MutationObserver(recolor).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 }
-function rerender() { renderBands(); renderTable(); renderInsights(); renderTypeTable(); }
+function rerender() { renderBands(); renderTable(); renderInsights(); renderTypeTable(); renderAutopilot(); }
 function changeCategory(id, cat) {
   const t = S.ds.txns[id]; if (!t || READONLY) return;
   store.overrides[t.key] = cat; saveStore();

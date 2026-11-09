@@ -236,9 +236,20 @@ module.exports = function workspaceRoutes(db, auth) {
   r.post('/books/:bid/events', async (req, res) => {
     const book = await bookFor(db, req, req.params.bid);
     limit('events:' + req.user.id, 120, 3600e3);
-    const b = parse(z.object({ type: z.enum(['statement_opened', 'export']), rows: z.number().int().min(0).max(1e6), format: z.enum(['xlsx', 'xls', 'csv', 'pdf', 'other']) }), req.body);
+    const b = parse(z.object({ type: z.enum(['statement_opened', 'export']), rows: z.number().int().min(0).max(1e6), format: z.enum(['xlsx', 'xls', 'csv', 'pdf', 'other']), month: z.string().regex(MONTH).optional() }), req.body);
     await audit(db, req, 'book.' + b.type, { target: book.id, meta: { rows: b.rows, format: b.format } });
-    res.json({ ok: true });
+    // Autopilot: opening a statement for a month that is still awaiting it (or just received) starts the review.
+    let status;
+    if (b.type === 'statement_opened' && b.month && b.rows > 0 && can(req.role, 'months.update')) {
+      const cur = (await db.prepare('SELECT status FROM book_months WHERE book_id = ? AND month = ?').get(book.id, b.month))?.status || 'awaiting';
+      if (cur === 'awaiting' || cur === 'received') {
+        await db.prepare(`INSERT INTO book_months (book_id, month, status, updated_by, updated_at) VALUES (?, ?, 'in_review', ?, ?)
+          ON CONFLICT(book_id, month) DO UPDATE SET status = excluded.status, updated_by = excluded.updated_by, updated_at = excluded.updated_at`).run(book.id, b.month, req.user.id, Date.now());
+        await audit(db, req, 'book.month_status', { target: book.id, meta: { month: b.month, status: 'in_review', auto: true } });
+        status = 'in_review';
+      }
+    }
+    res.json({ ok: true, ...(status ? { status } : {}) });
   });
 
   /* ---------- audit log ---------- */

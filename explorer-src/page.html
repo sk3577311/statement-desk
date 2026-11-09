@@ -179,6 +179,39 @@ code{font-family:var(--f-mono); font-size:.85em; background:var(--surface-2); pa
 .btn:hover:not(:disabled){transform:translateY(-1px)}
 tbody tr{animation:view .3s var(--ease) both}
 }
+
+/* every dropdown: one drawn chevron instead of the native arrow */
+select{appearance:none; -webkit-appearance:none; padding-right:30px!important; background-repeat:no-repeat!important;
+  background-image:linear-gradient(45deg,transparent 50%,var(--ink-3) 50%),linear-gradient(135deg,var(--ink-3) 50%,transparent 50%)!important;
+  background-position:calc(100% - 16px) 52%,calc(100% - 11px) 52%!important; background-size:5px 5px,5px 5px!important; text-overflow:ellipsis; cursor:pointer}
+.cat-sel{padding:3px 26px 3px 10px; line-height:1.3; background-position:calc(100% - 13px) 52%,calc(100% - 8px) 52%!important}
+select:disabled{opacity:.6; cursor:not-allowed}
+
+/* Autopilot: on-device AI panel */
+.autopilot{display:grid; gap:16px; position:relative; overflow:hidden; border-color:color-mix(in srgb,var(--accent) 35%,var(--line))}
+.autopilot::before{content:""; position:absolute; inset:-1px -1px auto; height:120px; background:radial-gradient(60% 100% at 0% 0%, color-mix(in srgb,var(--accent) 14%,transparent), transparent 70%); pointer-events:none}
+.ap-head{display:flex; justify-content:space-between; align-items:flex-end; gap:16px; flex-wrap:wrap; position:relative}
+.ap-head h2{margin:6px 0 2px; font-size:1.25rem}
+.ap-head p{margin:0; max-width:56ch}
+.ap-badge{display:inline-flex; align-items:center; gap:6px; font-size:.72rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--accent); background:var(--accent-soft); padding:3px 9px 3px 7px; border-radius:999px}
+.ap-spark{width:10px; height:10px; background:currentColor; clip-path:polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%)}
+.ap-meter{width:min(260px,100%); height:8px; border-radius:999px; background:var(--surface-2); overflow:hidden}
+.ap-meter span{display:block; height:100%; border-radius:inherit; background:linear-gradient(90deg,var(--accent),var(--ok)); transition:width .6s cubic-bezier(.2,.8,.2,1)}
+.ap-grid{display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px; position:relative}
+.ap-card{display:flex; flex-direction:column; align-items:flex-start; gap:6px; padding:12px 14px; border:1px solid var(--line); border-radius:var(--r-sm); background:var(--surface)}
+.ap-card b{font-size:1.35rem; font-family:var(--f-display, inherit); line-height:1}
+.ap-card span{font-size:.82rem; color:var(--ink-2)}
+.ap-card .btn{margin-top:auto}
+.ap-card .btn + .btn{margin-top:0}
+.ap-watch{list-style:none; margin:0; padding:0; display:grid; gap:6px}
+.ap-watch li{display:grid; grid-template-columns:auto auto minmax(0,1fr) auto minmax(0,1.2fr) auto; gap:10px; align-items:center; padding:8px 10px; border-radius:var(--r-sm); background:var(--surface-2); font-size:.85rem}
+.ap-watch li b{font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
+.ap-k{font-size:.68rem; font-weight:700; padding:2px 7px; border-radius:999px; background:var(--warn-soft); color:var(--warn)}
+.ap-k.big{background:var(--debit-soft); color:var(--debit)}
+.ap-k.credit{background:var(--accent-soft); color:var(--accent)}
+@media (max-width:700px){.ap-watch li{grid-template-columns:auto minmax(0,1fr) auto auto} .ap-watch li > .small, .ap-watch li > .num:nth-child(2){display:none}}
+.cat-sel.ai{border-style:dashed; border-color:var(--accent)}
+.ai-tag{display:inline-block; margin-left:6px; font-size:.66rem; font-weight:700; color:var(--accent); background:var(--accent-soft); border-radius:4px; padding:1px 5px; white-space:nowrap; vertical-align:middle}
 </style>
 
 <div class="wrap" id="app">
@@ -227,6 +260,8 @@ tbody tr{animation:view .3s var(--ease) both}
       <div class="alerts" id="alerts"></div>
 
       <section aria-label="Statement totals" class="tiles" id="tiles"></section>
+
+      <section class="panel autopilot" id="autopilot" aria-label="Autopilot"></section>
 
       <section class="panel controls" aria-label="Filters">
         <div class="field">

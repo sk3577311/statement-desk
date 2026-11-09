@@ -190,7 +190,25 @@ test('tenant isolation: another workspace cannot read or write my books', async 
   assert.equal((await b.put(`/api/w/${b.ws}/books/${book}/rules`, { version: 0, doc: { nameRules: {}, overrides: {}, selfKw: '' } })).status, 404);
   assert.equal((await b.put(`/api/w/${b.ws}/books/${book}/months/2026-10`, { status: 'done' })).status, 404);
   assert.equal((await b.get(`/api/w/${a.ws}/audit`)).status, 404);
+  assert.equal((await b.post(`/api/w/${b.ws}/books/${book}/events`, { type: 'statement_opened', rows: 5, format: 'csv', month: '2026-10' })).status, 404);
   assert.equal((await b.get(`/api/w/${b.ws}/books`)).data.books.length, 0);
+});
+
+test('autopilot: opening a statement starts the review for that month, never moves it backwards', async () => {
+  const c = await account('autopilot@example.com');
+  const b = (await c.post(`/api/w/${c.ws}/books`, { name: 'Auto Client' })).data.id;
+  const status = async m => (await c.get(`/api/w/${c.ws}/books?month=${m}`)).data.books.find(x => x.id === b).status;
+  const ev = (month, rows = 12) => c.post(`/api/w/${c.ws}/books/${b}/events`, { type: 'statement_opened', rows, format: 'pdf', month });
+  assert.equal((await ev('2026-10')).data.status, 'in_review');
+  assert.equal(await status('2026-10'), 'in_review');
+  assert.equal(await status('2026-09'), 'awaiting', 'other months untouched');
+  assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/months/2026-10`, { status: 'done' })).status, 200);
+  assert.equal((await ev('2026-10')).data.status, undefined);
+  assert.equal(await status('2026-10'), 'done', 'done is never reopened');
+  assert.equal((await ev('2026-09', 0)).data.status, undefined, 'empty statement changes nothing');
+  assert.equal((await ev('2026-13')).status, 400);
+  const actions = (await c.get(`/api/w/${c.ws}/audit`)).data.events.filter(e => e.action === 'book.month_status' && e.meta.auto);
+  assert.equal(actions.length, 1);
 });
 
 test('roles: invites, member sees only assigned books, viewer is read-only, admin limits', async () => {

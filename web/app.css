@@ -81,7 +81,7 @@ button,input,select,textarea{font:inherit; color:inherit}
 
 /* auth screens */
 .auth{min-height:100%; display:grid; place-items:center; padding-block:32px; padding-left:max(16px, env(safe-area-inset-left,0px)); padding-right:max(16px, env(safe-area-inset-right,0px)); background:radial-gradient(50% 40% at 50% 0%, color-mix(in srgb,var(--accent) 10%,transparent), transparent 70%)}
-.auth-card{width:min(420px,100%); display:grid; gap:18px; box-shadow:var(--shadow); padding:28px}
+.auth-card{width:min(420px,100%); display:grid; gap:18px; padding:28px 0}
 .brand{display:flex; align-items:center; gap:10px; font-family:var(--f-display); font-weight:700; font-size:1.05rem; letter-spacing:-.02em}
 .brand-mark{width:28px; height:28px; border-radius:8px; background:var(--ink); display:grid; place-items:center; color:var(--bg); font-size:.78rem; font-weight:700; letter-spacing:-.02em}
 .auth-foot{font-size:.85rem; color:var(--ink-2); display:flex; gap:14px; flex-wrap:wrap}
@@ -407,8 +407,6 @@ kbd{font:500 .72rem var(--f-mono); border:1px solid var(--line); border-bottom-w
 .btn:disabled.loading{opacity:.8}
 .boot.in-main{margin:0; max-width:none; padding:0}
 .sk.blk{height:220px; border-radius:var(--r)}
-.auth-foot{gap:6px}
-.auth-foot .btn{color:var(--accent)}
 @media (prefers-reduced-motion:no-preference){.btn.loading::after{animation:spin .7s linear infinite}}
 @keyframes spin{to{transform:rotate(360deg)}}
 
@@ -416,12 +414,11 @@ kbd{font:500 .72rem var(--f-mono); border:1px solid var(--line); border-bottom-w
 @media (prefers-reduced-motion:no-preference){
   .panel,.tile,.statbar,.prog-wrap,.err,.note,.empty{animation:view .35s var(--ease) both}
   .dialog .panel{animation:rise .22s var(--ease)}
-  .panel,.statbar button,.field input,.field select,.field textarea,.pal-item,.auth-foot .btn,summary{transition:transform .2s var(--ease),box-shadow .2s,border-color .15s,background-color .15s,color .15s}
+  .panel,.statbar button,.field input,.field select,.field textarea,.pal-item,summary{transition:transform .2s var(--ease),box-shadow .2s,border-color .15s,background-color .15s,color .15s}
   .panel:not(.dialog .panel):hover{border-color:var(--ink-3)}
   .btn:hover:not(:disabled){transform:translateY(-1px)}
   .btn:active:not(:disabled){transform:scale(.97)}
   .btn.primary:hover:not(:disabled){box-shadow:0 4px 14px color-mix(in srgb,var(--ink) 22%,transparent)}
-  .auth-foot .btn:hover{transform:translateX(2px)}
   .chip,.pill{animation:pop .25s var(--ease) both}
   .board tbody tr:hover td.name a{transform:translateX(2px)}
   .status-sel:focus,.field input:focus,.field select:focus{box-shadow:0 0 0 3px var(--accent-soft)}
@@ -504,7 +501,26 @@ kbd{font:500 .72rem var(--f-mono); border:1px solid var(--line); border-bottom-w
 /* one logo everywhere: same mark as the landing page */
 .brand-mark{font-size:0; position:relative; background:linear-gradient(135deg,#5fb3d6,#2b7fa6); box-shadow:inset 0 0 0 1px rgba(255,255,255,.25)}
 .brand-mark::after{content:""; position:absolute; inset:8px 7px; border-top:2px solid #06202c; border-bottom:2px solid #06202c}
-/* auth links sit flush with the form edge */
-.auth-foot{justify-content:space-between}
-.auth-foot .btn{padding-inline:0; min-height:32px; background:none}
-.auth-foot .btn:hover{background:none; text-decoration:underline}
+
+/* auth links: plain accent text, no box, underline only on hover */
+.auth-foot{justify-content:space-between; align-items:center; gap:8px 16px}
+.auth-foot a{color:var(--accent); font-weight:500; text-decoration:none; padding:4px 0; border-radius:4px; text-underline-offset:3px}
+.auth-foot a:hover{text-decoration:underline}
+
+/* every dropdown: one drawn chevron instead of the native arrow */
+select.input,.field select,.status-sel{appearance:none; -webkit-appearance:none; padding-right:32px; background-repeat:no-repeat;
+  background-image:linear-gradient(45deg,transparent 50%,var(--ink-3) 50%),linear-gradient(135deg,var(--ink-3) 50%,transparent 50%);
+  background-position:calc(100% - 17px) 52%,calc(100% - 12px) 52%; background-size:5px 5px,5px 5px; text-overflow:ellipsis}
+.status-sel{padding:5px 30px 5px 12px; min-height:30px; line-height:1.2; background-position:calc(100% - 15px) 52%,calc(100% - 10px) 52%}
+select:disabled{opacity:.6; cursor:not-allowed}
+
+/* Autopilot (board) */
+.ap-badge{display:inline-flex; align-items:center; gap:6px; font-size:.7rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; color:var(--accent); background:var(--accent-soft); padding:3px 9px 3px 7px; border-radius:999px; flex:none}
+.ap-spark{width:10px; height:10px; background:currentColor; clip-path:polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%)}
+.ap-bar{display:grid; gap:12px; padding:14px 16px; margin-bottom:16px; border:1px solid color-mix(in srgb,var(--accent) 30%,var(--line)); border-radius:var(--r); background:radial-gradient(70% 140% at 0% 0%, color-mix(in srgb,var(--accent) 9%,transparent), transparent 70%), var(--surface)}
+.ap-bar-head{display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+.ap-items{display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:8px}
+.ap-item{display:flex; align-items:center; gap:10px; padding:8px 8px 8px 12px; border-radius:var(--r-sm); background:var(--surface-2); font-size:.88rem; min-height:44px}
+.ap-item > span:nth-child(2){flex:1; min-width:0}
+.ap-item .dot{flex:none}
+@media (prefers-reduced-motion:no-preference){.ap-spark{animation:apglow 2.4s ease-in-out infinite} @keyframes apglow{50%{transform:rotate(45deg) scale(.8); opacity:.6}}}

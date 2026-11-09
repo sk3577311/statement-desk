@@ -16,7 +16,7 @@ const shiftMonth = (m, d) => { const [y, mo] = m.split('-').map(Number); const t
 const thisMonth = () => new Date().toISOString().slice(0, 7);
 
 // Element builder. User data is only ever set as text, never parsed as HTML.
-try { const t = localStorage.getItem('theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+try { const t = localStorage.getItem('theme') || localStorage.getItem('lpTheme'); if (t) document.documentElement.dataset.theme = t; } catch {}
 const isDark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
 function toggleTheme(btn) { const t = isDark() ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.setItem('theme', t); } catch {} if (btn) btn.textContent = t === 'dark' ? 'Light theme' : 'Dark theme'; }
 
@@ -270,7 +270,7 @@ function pageLogin() {
       if (e.code === 'unverified') extra.append(h('button', { class: 'btn sm', type: 'button', onclick: async () => { await api('POST', '/api/auth/resend-verification', { email: email.value }); toast('If the account exists, a new link is on its way.'); } }, 'Send the link again'));
     }
   }) }, h('h1', null, 'Sign in'), err, extra, field('Email', email), field('Password', pw), btn,
-    h('div', { class: 'auth-foot' }, h('a', { class: 'btn ghost sm', href: '#/signup' }, 'Create an account'), h('a', { class: 'btn ghost sm', href: '#/forgot' }, 'Forgot password?')));
+    h('div', { class: 'auth-foot' }, h('a', { href: '#/signup' }, 'Create an account'), h('a', { href: '#/forgot' }, 'Forgot password?')));
   authFrame(form); email.focus();
 }
 function pageMfa() {
@@ -282,7 +282,7 @@ function pageMfa() {
     try { await api('POST', '/api/auth/mfa', { code: code.value }); afterLogin(); }
     catch (e) { showErr(err, e); if (e.status === 429 || e.code === 'unauthenticated') setTimeout(() => go('/login'), 1500); }
   }) }, h('h1', null, 'Two-step sign-in'), h('p', { class: 'muted small' }, 'Enter the 6-digit code from your authenticator app, or one of your recovery codes.'), err, field('Code', code), btn,
-    h('div', { class: 'auth-foot' }, h('a', { class: 'btn ghost sm', href: '#/login' }, 'Use a different account'))));
+    h('div', { class: 'auth-foot' }, h('a', { href: '#/login' }, 'Use a different account'))));
   code.focus();
 }
 function pageSignup() {
@@ -311,7 +311,7 @@ function pageSignup() {
     inviteToken ? h('p', { class: 'muted small' }, 'Use the email address the invitation was sent to.') : h('div', { class: 'field' }, h('span', { class: 'hint' }, 'Who are you reviewing statements for?'), seg),
     field('Your name', name), field('Email', email), field('Password', pw, 'At least 10 characters. A short sentence works well.'),
     inviteToken ? null : h('div', { class: 'field' }, wsLabel, wsName), btn,
-    h('div', { class: 'auth-foot' }, h('a', { class: 'btn ghost sm', href: '#/login' }, 'I already have an account')));
+    h('div', { class: 'auth-foot' }, h('a', { href: '#/login' }, 'I already have an account')));
   authFrame(form); name.focus();
 }
 function pageForgot() {
@@ -388,10 +388,40 @@ async function pageBoard(info) {
       h('div', { class: 'row' },
         h('div', { class: 'month-nav' }, h('a', { class: 'btn sm', href: `#/w/${wid}?m=${shiftMonth(month, -1)}`, 'aria-label': 'Previous month' }, '‹'), h('span', { class: 'label' }, monthLabel(month)), h('a', { class: 'btn sm', href: `#/w/${wid}?m=${shiftMonth(month, 1)}`, 'aria-label': 'Next month' }, '›')),
         addBtn)),
+    data.books.length ? autopilotBar(info, data.books, counts, month, k => { filter = k; [...statBar.children].forEach((x, i) => x.setAttribute('aria-pressed', String(Object.keys(STATUS)[i] === k))); render(); }) : null,
     data.books.length ? h('div', { class: 'prog-wrap' }, prog, h('div', { class: 'small muted' }, `${counts.done} of ${data.books.length} done for ${monthLabel(month)}`)) : null,
     statBar,
     h('div', { class: 'row', style: 'margin-bottom:12px' }, h('input', { class: 'input', type: 'search', placeholder: `Search ${n.many} or staff`, 'aria-label': 'Search', style: 'max-width:340px', oninput: e => { search = e.target.value.trim().toLowerCase(); render(); } })),
     h('div', { class: 'tbl-wrap' }, h('table', { class: 'board' }, h('thead', null, h('tr', null, h('th', null, n.One), h('th', null, 'Assigned'), h('th', null, 'Status'), h('th', null, 'Updated'), h('th', null, ''))), tbody)));
+}
+// Autopilot for the month board: what to do next, worked out from statuses only (never statement contents).
+function autopilotBar(info, books, counts, month, show) {
+  const n = nouns(info.workspace), firm = info.workspace.kind === 'firm', items = [];
+  if (counts.awaiting) items.push(h('div', { class: 'ap-item' }, h('span', { class: 'dot st-awaiting' }),
+    h('span', null, h('b', null, counts.awaiting), ` ${counts.awaiting === 1 ? n.one : n.many} still awaiting a statement`),
+    firm ? h('button', { class: 'btn sm primary', onclick: () => remindDialog(books.filter(b => b.status === 'awaiting'), month) }, 'Draft reminders') : h('button', { class: 'btn sm', onclick: () => show('awaiting') }, 'Show')));
+  if (counts.received) items.push(h('div', { class: 'ap-item' }, h('span', { class: 'dot st-received' }), h('span', null, h('b', null, counts.received), ' received, review not started'), h('button', { class: 'btn sm', onclick: () => show('received') }, 'Show')));
+  if (counts.in_review) items.push(h('div', { class: 'ap-item' }, h('span', { class: 'dot st-in_review' }), h('span', null, h('b', null, counts.in_review), ' in review'), h('button', { class: 'btn sm', onclick: () => show('in_review') }, 'Show')));
+  if (!items.length) items.push(h('div', { class: 'ap-item' }, h('span', { class: 'dot st-done' }), h('span', null, `All caught up for ${monthLabel(month)}.`)));
+  return h('section', { class: 'ap-bar', 'aria-label': 'Autopilot' },
+    h('div', { class: 'ap-bar-head' }, h('span', { class: 'ap-badge' }, h('span', { class: 'ap-spark', 'aria-hidden': 'true' }), 'Autopilot'),
+      h('span', { class: 'small muted' }, 'Opening a statement moves it to In review. On-device AI sorts the entries and flags what needs a look.')),
+    h('div', { class: 'ap-items' }, items));
+}
+function remindDialog(books, month) {
+  const to = books.filter(b => b.contactEmail), missing = books.length - to.length;
+  const subject = `Bank statement for ${monthLabel(month)}`;
+  const body = `Hello,\n\nCould you please send your bank statement for ${monthLabel(month)}? A PDF or Excel download from your bank's website is perfect.\n\nThank you.`;
+  const text = h('textarea', { id: 'rm-msg', class: 'input', rows: 7 }, body);
+  const subj = h('input', { id: 'rm-subj', class: 'input', value: subject, maxlength: 200 });
+  const mail = () => 'mailto:?bcc=' + encodeURIComponent(to.map(b => b.contactEmail).join(',')) + '&subject=' + encodeURIComponent(subj.value) + '&body=' + encodeURIComponent(text.value);
+  dialog(`Remind ${books.length} ${books.length === 1 ? 'client' : 'clients'}`, h('div', { class: 'form' },
+    h('p', { class: 'small muted' }, `Drafted for you. Recipients go in BCC so clients don't see each other.${missing ? ` ${missing} ${missing === 1 ? 'has' : 'have'} no contact email and ${missing === 1 ? 'is' : 'are'} left out.` : ''}`),
+    h('div', { class: 'chips' }, to.map(b => h('span', { class: 'chip' }, b.name))),
+    field('Subject', subj),
+    field('Message', text)), close => [
+    h('button', { class: 'btn ghost', onclick: () => navigator.clipboard.writeText(text.value).then(() => toast('Message copied.'), () => toast('Could not copy.', true)) }, 'Copy message'),
+    to.length ? h('a', { class: 'btn primary', href: '#', onclick: e => { e.preventDefault(); location.href = mail(); close(); } }, 'Open in email app') : null]);
 }
 function emptyBoard(info) {
   const n = nouns(info.workspace);
@@ -704,9 +734,9 @@ function pageHome() {
       h('div', { class: 'lp-nav-cta' }, h('button', { class: 'lp-theme', type: 'button', 'aria-label': 'Toggle light and dark theme' }, ico('M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z'), ico('M12 8a4 4 0 100 8 4 4 0 000-8z M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4')), h('a', { class: 'lp-link', href: '#/login' }, 'Sign in'), h('a', { class: 'lp-btn solid sm', href: '#/signup' }, 'Get started')))),
     h('main', null,
       h('section', { class: 'lp-hero' }, h('div', { class: 'lp-wrap' },
-        h('span', { class: 'lp-badge' }, h('i', null), 'Private by design: statements never leave your browser'),
-        h('h1', null, 'Monthly statement review, ', h('em', null, 'without the chasing.')),
-        h('p', { class: 'lp-sub' }, 'Track which clients have sent statements, review every transaction in your browser, and categorise with saved merchant rules. Built for accounting firms and individuals.'),
+        h('span', { class: 'lp-badge' }, h('i', null), 'Private AI that runs on your device. Statements are never uploaded.'),
+        h('h1', null, 'Monthly statement review, ', h('em', null, 'on autopilot.')),
+        h('p', { class: 'lp-sub' }, 'On-device AI sorts every transaction, flags duplicates and unusual payments, writes your review notes and moves each client along the board. Built for accounting firms that review hundreds of statements a month.'),
         h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free'), jump('how', 'See how it works', 'lp-btn line lg')),
         h('p', { class: 'lp-fine' }, 'Free plan available. No card needed.'),
         h('div', { class: 'lp-shot', role: 'img', 'aria-label': 'Preview of the Statement Desk review screen with sample data' },
@@ -714,30 +744,30 @@ function pageHome() {
           h('div', { class: 'lp-app' },
             h('aside', null, h('b', null, 'Clients'), ...['Acme Traders', 'Bright Dental', 'Kapoor & Sons', 'Nova Studio'].map((n, i) => h('span', { class: i === 1 ? 'on' : '' }, n, h('em', { class: 'dot s' + i }))), h('b', { class: 'gap' }, 'This month'), h('span', null, '3 of 4 received')),
             h('div', { class: 'lp-main' },
-              h('div', { class: 'lp-stats' }, [['Money in', '₹4,82,300', 'cr'], ['Money out', '₹3,16,940', ''], ['Uncategorised', '7', 'warn']].map(([a, b, c]) => h('div', null, h('small', null, a), h('strong', { class: c }, b)))),
+              h('div', { class: 'lp-stats' }, [['Money in', '₹4,82,300', 'cr'], ['Sorted by AI', '96%', ''], ['To check', '2', 'warn']].map(([a, b, c]) => h('div', null, h('small', null, a), h('strong', { class: c }, b)))),
               h('div', { class: 'lp-table' },
                 row('02 Mar', 'Zomato Ltd', 'Meals', '−₹1,240', 'a'), row('03 Mar', 'Amazon Web Services', 'Software', '−₹8,615', 'b'),
                 row('05 Mar', 'Client payment · Acme', 'Income', '+₹92,000', 'c'), row('07 Mar', 'Indian Oil', 'Travel', '−₹3,150', 'd'),
                 row('09 Mar', 'Unknown merchant', 'Needs review', '−₹2,400', 'w')))))
       )),
       h('section', { class: 'lp-trust' }, h('div', { class: 'lp-wrap lp-trust-in' },
-        ['Statements parsed on your device', 'Two-step sign-in (TOTP)', 'Role-based access', 'Full audit trail'].map(t => h('span', null, tick.cloneNode(true), t)))),
+        ['On-device AI, zero uploads', 'Two-step sign-in (TOTP)', 'Role-based access', 'Full audit trail'].map(t => h('span', null, tick.cloneNode(true), t)))),
       h('section', { class: 'lp-sec', id: 'features' }, h('div', { class: 'lp-wrap' },
-        h('p', { class: 'lp-eyebrow' }, 'Features'), h('h2', null, 'Everything a month-end review needs'),
-        h('p', { class: 'lp-lead' }, 'One place to see who has sent what, what still needs a look, and what is done.'),
+        h('p', { class: 'lp-eyebrow' }, 'Features'), h('h2', null, 'The busywork, done for you'),
+        h('p', { class: 'lp-lead' }, 'Autopilot does the sorting, checking and chasing. Your team only looks at what needs a human.'),
         h('div', { class: 'lp-grid' },
-          feat('M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z', 'Statements stay with you', 'PDF, CSV and Excel files are read locally. Transactions, balances and descriptions are never sent to our servers.'),
-          feat('M3 12V4h8l10 10-8 8z M7.5 8.5h.01', 'Merchant rules that learn', 'Categorise a merchant once and every future statement follows. Only the rule is saved, never the transaction.'),
-          feat('M4 6h16M4 12h16M4 18h10', 'Client status board', 'See each client as awaiting, received, in review or done, month by month, so nothing slips.'),
-          feat('M16 20v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1 M9.5 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7 M21 20v-1a4 4 0 00-3-3.9 M16 4.1a3.5 3.5 0 010 6.8', 'Teams and roles', 'Invite staff as viewers, members or admins. Staff see only the client books assigned to them.'),
-          feat('M6 11h12v9H6z M8 11V8a4 4 0 018 0v3', 'Hardened sign-in', 'Two-step verification, recovery codes, session controls and rate limiting protect every account.'),
-          feat('M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6', 'Audit trail', 'Every change to members, books and rules is logged, so you can answer who did what and when.')))),
+          feat('M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z', 'AI categorisation', 'Learns from your merchant rules and labels new merchants with a confidence score. Accept every suggestion in one click and it remembers.'),
+          feat('M12 9v4 M12 17h.01 M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z', 'Exceptions found for you', 'Possible duplicate payments, unusually large debits, unexplained credits and broken balance chains are flagged before you start.'),
+          feat('M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6', 'Review notes, written', 'A ready summary of totals, top spending, reconciliation and open items. Copy it into working papers or a client email.'),
+          feat('M4 6h16M4 12h16M4 18h10', 'A board that moves itself', 'Opening a statement moves the client to In review. Clients who have not sent one get a drafted reminder.'),
+          feat('M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z', 'Private AI, on your device', 'The model runs in your browser. Transactions, balances and descriptions never reach our servers or any AI provider.'),
+          feat('M16 20v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1 M9.5 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7 M21 20v-1a4 4 0 00-3-3.9 M16 4.1a3.5 3.5 0 010 6.8', 'Teams, roles and audit', 'Staff see only their assigned clients. Two-step sign-in and a full audit trail of who did what.')))),
       h('section', { class: 'lp-sec alt', id: 'how' }, h('div', { class: 'lp-wrap' },
         h('p', { class: 'lp-eyebrow' }, 'How it works'), h('h2', null, 'From statement to done in three steps'),
         h('ol', { class: 'lp-steps' },
           step('1', 'Add your clients', 'Create a book for each client or account and assign it to a team member.'),
-          step('2', 'Open the statement', 'Drop in the file. It is parsed in your browser and the dashboard builds instantly.'),
-          step('3', 'Review and mark done', 'Apply your rules, fix the exceptions, then move the month to done.')))),
+          step('2', 'Drop in the statement', 'AI sorts every entry, checks the balances and flags exceptions in seconds, on your device.'),
+          step('3', 'Check the flags, mark done', 'Accept the suggestions, look at what was flagged, copy the review notes and close the month.')))),
       h('section', { class: 'lp-sec' }, h('div', { class: 'lp-wrap lp-split' },
         h('div', null, h('p', { class: 'lp-eyebrow' }, 'Privacy'), h('h2', null, 'We cannot leak what we never receive'),
           h('p', { class: 'lp-lead' }, 'Most tools upload your statements. Statement Desk does the reading on your own device, so the sensitive part never reaches a server.')),
@@ -748,12 +778,13 @@ function pageHome() {
         h('p', { class: 'lp-eyebrow' }, 'Pricing'), h('h2', null, 'Simple plans that scale with your clients'),
         h('p', { class: 'lp-lead' }, 'Start free. Upgrade when you add clients or teammates.'),
         h('div', { class: 'lp-plans' },
-          plan('Free', '₹0', 'One book, one person.', ['1 client book', '1 seat', 'Merchant rules', 'In-browser review']),
+          plan('Free', '₹0', 'One book, one person.', ['1 client book', '1 seat', 'AI autopilot', 'Exception flags']),
           plan('Pro', '₹499', 'For small teams and freelancers.', ['15 client books', '3 seats', 'Everything in Free', 'Audit trail'], true),
           plan('Firm', '₹2,499', 'For growing accounting firms.', ['150 client books', '15 seats', 'Everything in Pro', 'Role-based access'])))),
       h('section', { class: 'lp-sec', id: 'faq' }, h('div', { class: 'lp-wrap lp-faq' },
         h('p', { class: 'lp-eyebrow' }, 'FAQ'), h('h2', null, 'Questions, answered'),
         faq('Are my bank statements uploaded?', 'No. Files are read in your browser. Only merchant rules, own-account keywords, counts and file types are sent to the server.'),
+        faq('Does the AI send my statements to an AI company?', 'No. The model runs inside your browser and learns from your saved merchant rules. No statement data reaches us or any AI provider.'),
         faq('Which file types are supported?', 'PDF, CSV and Excel statements.'),
         faq('Can I invite my team?', 'Yes. Pro includes 3 seats and Firm includes 15. Staff only see the books assigned to them.'),
         faq('Can I change plans later?', 'Yes. Upgrade or cancel from your account at any time.'))),
@@ -770,12 +801,9 @@ function pageHome() {
 // Landing page motion + theme. Transform/opacity only; one IntersectionObserver; honours reduced motion.
 function lpInit(page) {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let theme; try { theme = localStorage.getItem('lpTheme'); } catch {}
-  page.dataset.theme = theme || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-  page.querySelector('.lp-theme').addEventListener('click', () => {
-    page.dataset.theme = page.dataset.theme === 'light' ? 'dark' : 'light';
-    try { localStorage.setItem('lpTheme', page.dataset.theme); } catch {}
-  });
+  // One theme for landing, sign-in and the app: the same 'theme' key and the same OS default.
+  page.dataset.theme = isDark() ? 'dark' : 'light';
+  page.querySelector('.lp-theme').addEventListener('click', () => { toggleTheme(); page.dataset.theme = isDark() ? 'dark' : 'light'; });
   const nav = page.querySelector('.lp-nav');
   const onScroll = () => { if (!page.isConnected) return removeEventListener('scroll', onScroll); nav.classList.toggle('stuck', scrollY > 8); };
   addEventListener('scroll', onScroll, { passive: true });
@@ -790,10 +818,10 @@ function lpInit(page) {
     const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -8% 0px' });
     requestAnimationFrame(() => els.forEach(el => io.observe(el)));
   } else els.forEach(el => el.classList.add('in'));
-  // Hero demo: rows stagger in, totals count up, then an uncategorised row gets sorted by a rule.
+  // Hero demo: rows stagger in, totals count up, then the AI sorts the last unknown row.
   page.querySelectorAll('.lp-tr').forEach((r, i) => r.style.setProperty('--i', i));
-  const nums = [...page.querySelectorAll('.lp-stats strong')], goal = [482300, 316940, 7];
-  const show = (el, n, i) => { el.textContent = i < 2 ? '₹' + Math.round(n).toLocaleString('en-IN') : String(Math.round(n)); };
+  const nums = [...page.querySelectorAll('.lp-stats strong')], goal = [482300, 94, 2];
+  const show = (el, n, i) => { el.textContent = i === 0 ? '₹' + Math.round(n).toLocaleString('en-IN') : Math.round(n) + (i === 1 ? '%' : ''); };
   nums.forEach((el, i) => show(el, 0, i));
   setTimeout(() => {
     const t0 = performance.now();
@@ -803,8 +831,8 @@ function lpInit(page) {
   setTimeout(() => {
     if (!page.isConnected) return;
     const chip = page.querySelector('.lp-c-w'); if (!chip) return;
-    chip.classList.replace('lp-c-w', 'lp-c-d'); chip.textContent = 'Travel';
-    nums[2].textContent = '6'; nums[2].classList.add('pop'); chip.previousElementSibling.textContent = 'Uber India';
+    chip.classList.replace('lp-c-w', 'lp-c-d'); chip.textContent = 'Travel · AI 92%';
+    goal[1] = 96; nums[1].textContent = '96%'; nums[1].classList.add('pop'); chip.previousElementSibling.textContent = 'Uber India';
   }, 3600);
 }
 

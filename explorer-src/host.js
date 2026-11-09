@@ -59,6 +59,9 @@
       return { doc: r.doc, canEdit: r.canEdit };
     },
     save(doc) { pending = JSON.parse(JSON.stringify(doc)); clearTimeout(timer); timer = setTimeout(flush, 500); },
-    log(type, rows, format) { api('POST', `/api/w/${wid}/books/${bid}/events`, { type, rows, format }).catch(() => {}); },
+    log(type, rows, format, month) {
+      api('POST', `/api/w/${wid}/books/${bid}/events`, { type, rows, format, ...(month ? { month } : {}) })
+        .then(r => { if (r.status === 'in_review') show('Autopilot moved ' + month + ' to In review'); }).catch(() => {});
+    },
   };
 })();
