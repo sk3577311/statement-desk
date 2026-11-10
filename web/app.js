@@ -102,7 +102,7 @@ async function apiRaw(method, url, body) {
   return data;
 }
 let toastT;
-function toast(msg, bad) { const t = document.getElementById('toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, Math.max(3500, msg.length * 60)); }
+function toast(msg, bad) { const t = document.getElementById('toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 7000); }
 function dialog(title, body, actions) {
   const prev = document.activeElement;
   const close = () => { wrap.remove(); prev?.focus?.(); };
