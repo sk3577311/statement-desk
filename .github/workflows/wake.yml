@@ -1,0 +1,14 @@
+# Render's free plan sleeps when idle. Wake it each weekday morning and during the day
+# so the hourly reminder job runs (it only sends between 09:00 and 19:00 IST).
+name: Wake
+on:
+  schedule:
+    - cron: '45 3,6,9,12 * * *'   # 09:15, 12:15, 15:15, 18:15 IST
+  workflow_dispatch:
+permissions: {}
+jobs:
+  wake:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: curl -fsS --retry 5 --retry-delay 20 --max-time 60 https://statementdesk.in/healthz

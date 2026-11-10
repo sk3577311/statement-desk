@@ -144,6 +144,47 @@ UPDATE workspaces SET trial_ends_at = EXTRACT(EPOCH FROM now())::bigint + 90 * 8
   { id: 3, name: 'require mfa', sql: `
 ALTER TABLE workspaces ADD COLUMN require_mfa BOOLEAN NOT NULL DEFAULT false;
 ` },
+  // Collections: a book is now a customer. Invoices, payments, follow-up log, reminder settings.
+  // Amounts are in paise; dates are 'YYYY-MM-DD' (India time). book_months and book_rules are left unused.
+  { id: 4, name: 'collections', sql: `
+ALTER TABLE books ADD COLUMN promise_on TEXT, ADD COLUMN promise_note TEXT, ADD COLUMN last_reminded_on TEXT,
+  ADD COLUMN reminders_paused BOOLEAN NOT NULL DEFAULT false, ADD COLUMN link_ver INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE workspaces ADD COLUMN reminders_on BOOLEAN NOT NULL DEFAULT false, ADD COLUMN reminder_days TEXT NOT NULL DEFAULT '-3,1,7,15,30',
+  ADD COLUMN reply_to TEXT, ADD COLUMN upi_id TEXT, ADD COLUMN udyam TEXT;
+CREATE TABLE invoices (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  number TEXT NOT NULL,
+  issued_on TEXT NOT NULL,
+  due_on TEXT NOT NULL,
+  amount BIGINT NOT NULL CHECK (amount > 0),
+  paid BIGINT NOT NULL DEFAULT 0 CHECK (paid >= 0 AND paid <= amount),
+  created_at BIGINT NOT NULL,
+  updated_at BIGINT NOT NULL,
+  UNIQUE (book_id, number)
+);
+CREATE INDEX invoices_ws ON invoices(workspace_id, due_on);
+CREATE TABLE payments (
+  id TEXT PRIMARY KEY,
+  invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+  amount BIGINT NOT NULL CHECK (amount > 0),
+  paid_on TEXT NOT NULL,
+  note TEXT,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX payments_invoice ON payments(invoice_id);
+CREATE TABLE activities (
+  id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  book_id TEXT NOT NULL REFERENCES books(id) ON DELETE CASCADE,
+  user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL,
+  text TEXT,
+  created_at BIGINT NOT NULL
+);
+CREATE INDEX activities_book ON activities(book_id, id);
+` },
 ];
 
 // SQL is written with ? placeholders; Postgres wants $1, $2, ... (no query here contains a literal ?).

@@ -50,9 +50,9 @@ class Client {
 const outbox = async () => (await (await fetch(BASE + '/api/dev/outbox')).json()).mail;
 const lastLink = async (to, kind) => { const m = (await outbox()).filter(x => x.to === to && x.text.includes('/#/' + kind + '/')).pop(); return m && m.text.match(new RegExp(`#/${kind}/([A-Za-z0-9_-]+)`))[1]; };
 const PW = 'correct-horse-battery-9';
-async function account(email, { kind = 'firm', name = 'Test User' } = {}) {
+async function account(email, { name = 'Test User' } = {}) {
   const c = new Client();
-  const s = await c.post('/api/auth/signup', { name, email, password: PW, kind, workspaceName: name + ' Co' });
+  const s = await c.post('/api/auth/signup', { name, email, password: PW, workspaceName: name + ' Co' });
   assert.equal(s.status, 200, JSON.stringify(s.data));
   const token = await lastLink(email, 'verify');
   assert.equal((await c.post('/api/auth/verify', { token })).status, 200);
@@ -180,53 +180,201 @@ test('password reset: single use, signs out all sessions, no account enumeration
   assert.equal((await n.post('/api/auth/login', { email: 'reset@example.com', password: 'a-brand-new-password-42' })).status, 200);
 });
 
-test('tenant isolation: another workspace cannot read or write my books', async () => {
+// India date, offset by whole days (the server keeps dates as YYYY-MM-DD in IST)
+const day = (off = 0) => new Date(Date.now() + 5.5 * 3600e3 + off * 86400e3).toISOString().slice(0, 10);
+const sql = async (q, p) => { const pg = new (require('pg').Client)({ connectionString: dbUrl }); await pg.connect(); try { return (await pg.query(q, p)).rows; } finally { await pg.end(); } };
+const inv = (c, book, number, amount, dueOff = 10, issuedOff = -20) => c.post(`/api/w/${c.ws}/books/${book}/invoices`, { number, issuedOn: day(issuedOff), dueOn: day(dueOff), amount });
+const tokenOf = url => url.split('#/s/')[1];
+
+test('tenant isolation: another company cannot read or change my customers, invoices or payments', async () => {
   const a = await account('alice@example.com');
   const b = await account('bob@example.com');
-  const book = (await a.post(`/api/w/${a.ws}/books`, { name: 'Alice Client' })).data.id;
+  const book = (await a.post(`/api/w/${a.ws}/books`, { name: 'Alice Client', contactEmail: 'pay@alice-client.example' })).data.id;
+  const iid = (await inv(a, book, 'A-1', 100000)).data.id;
+  assert.equal((await a.post(`/api/w/${a.ws}/books/${book}/payments`, { amount: 1000, paidOn: day() })).status, 200);
+  const pid = (await a.get(`/api/w/${a.ws}/books/${book}`)).data.payments[0].id;
+  const x = `/api/w/${b.ws}/books/${book}`;
   assert.equal((await b.get(`/api/w/${a.ws}`)).status, 404);
   assert.equal((await b.get(`/api/w/${a.ws}/books`)).status, 404);
-  assert.equal((await b.get(`/api/w/${b.ws}/books/${book}`)).status, 404, 'book id from another tenant via own workspace');
-  assert.equal((await b.put(`/api/w/${b.ws}/books/${book}/rules`, { version: 0, doc: { nameRules: {}, overrides: {}, selfKw: '' } })).status, 404);
-  assert.equal((await b.put(`/api/w/${b.ws}/books/${book}/months/2026-10`, { status: 'done' })).status, 404);
   assert.equal((await b.get(`/api/w/${a.ws}/audit`)).status, 404);
-  assert.equal((await b.post(`/api/w/${b.ws}/books/${book}/events`, { type: 'statement_opened', rows: 5, format: 'csv', month: '2026-10' })).status, 404);
-  assert.equal((await b.get(`/api/w/${b.ws}/books`)).data.books.length, 0);
+  assert.equal((await b.post(`/api/w/${a.ws}/import`, { rows: [{ customer: 'Alice Client', number: 'A-1', issuedOn: day(-1), dueOn: day(), amount: 1 }] })).status, 404);
+  for (const [m, u, body] of [['get', x], ['patch', x, { name: 'Mine now' }], ['post', x + '/invoices', { number: 'B-1', issuedOn: day(), dueOn: day(), amount: 5 }],
+    ['del', `${x}/invoices/${iid}`], ['post', x + '/payments', { amount: 5, paidOn: day() }], ['del', `${x}/payments/${pid}`],
+    ['post', x + '/activities', { kind: 'note', text: 'hi' }], ['del', x + '/promise'], ['post', x + '/remind'], ['post', x + '/link'],
+    ['put', x + '/assignees', { userIds: [] }], ['post', x + '/archive']]) {
+    assert.equal((await b[m](u, body)).status, 404, `${m} ${u.replace(b.ws, 'B').replace(book, 'A-book')}`);
+  }
+  // An invoice id from my own customer cannot be used to delete someone else's
+  const mine = (await b.post(`/api/w/${b.ws}/books`, { name: 'Bob Client' })).data.id;
+  assert.equal((await b.del(`/api/w/${b.ws}/books/${mine}/invoices/${iid}`)).status, 404);
+  assert.equal((await b.del(`/api/w/${b.ws}/books/${mine}/payments/${pid}`)).status, 404);
+  // Importing the same customer name creates Bob's own customer and leaves Alice's untouched
+  assert.equal((await b.post(`/api/w/${b.ws}/import`, { rows: [{ customer: 'Alice Client', number: 'A-1', issuedOn: day(-1), dueOn: day(), amount: 1 }], closeMissing: true })).data.customers, 1);
+  const ad = (await a.get(`/api/w/${a.ws}/books/${book}`)).data;
+  assert.deepEqual(ad.invoices.map(i => [i.number, i.amount, i.paid]), [['A-1', 100000, 1000]]);
+  assert.equal(ad.book.name, 'Alice Client');
+  assert.deepEqual((await b.get(`/api/w/${b.ws}/books`)).data.books.map(x => x.name).sort(), ['Alice Client', 'Bob Client']);
 });
 
-test('autopilot: opening a statement starts the review for that month, never moves it backwards', async () => {
-  const c = await account('autopilot@example.com');
-  const b = (await c.post(`/api/w/${c.ws}/books`, { name: 'Auto Client' })).data.id;
-  const status = async m => (await c.get(`/api/w/${c.ws}/books?month=${m}`)).data.books.find(x => x.id === b).status;
-  const ev = (month, rows = 12) => c.post(`/api/w/${c.ws}/books/${b}/events`, { type: 'statement_opened', rows, format: 'pdf', month });
-  assert.equal((await ev('2026-10')).data.status, 'in_review');
-  assert.equal(await status('2026-10'), 'in_review');
-  assert.equal(await status('2026-09'), 'awaiting', 'other months untouched');
-  assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/months/2026-10`, { status: 'done' })).status, 200);
-  assert.equal((await ev('2026-10')).data.status, undefined);
-  assert.equal(await status('2026-10'), 'done', 'done is never reopened');
-  assert.equal((await ev('2026-09', 0)).data.status, undefined, 'empty statement changes nothing');
-  assert.equal((await ev('2026-13')).status, 400);
-  const actions = (await c.get(`/api/w/${c.ws}/audit`)).data.events.filter(e => e.action === 'book.month_status' && e.meta.auto);
-  assert.equal(actions.length, 1);
+test('invoices and payments: duplicates refused, payments go to the oldest invoice first, promises clear when paid', async () => {
+  const c = await account('ledger@example.com');
+  const b = (await c.post(`/api/w/${c.ws}/books`, { name: 'Sharma Traders' })).data.id;
+  const base = `/api/w/${c.ws}/books/${b}`;
+  assert.equal((await inv(c, b, 'INV-2', 50000, 5)).status, 200);
+  assert.equal((await inv(c, b, 'INV-1', 100000, -12)).status, 200);
+  assert.equal((await inv(c, b, 'INV-1', 1, 1)).status, 409, 'same number twice');
+  assert.equal((await c.post(base + '/invoices', { number: 'X', issuedOn: day(), dueOn: day(-1), amount: 5 })).status, 400, 'due before issued');
+  assert.equal((await c.post(base + '/invoices', { number: 'X', issuedOn: '2026-02-30', dueOn: day(), amount: 5 })).status, 400, 'not a real date');
+  assert.equal((await c.post(base + '/invoices', { number: 'X', issuedOn: day(), dueOn: day(), amount: -5 })).status, 400);
+  let dash = (await c.get(`/api/w/${c.ws}/books`)).data;
+  assert.deepEqual(dash.totals, { outstanding: 150000, overdue: 100000, collected: 0, customers: 1, late: 1 });
+  assert.equal(dash.ageing.d30, 100000); assert.equal(dash.ageing.current, 50000);
+  assert.equal(dash.books[0].daysLate, 12);
+
+  assert.equal((await c.post(base + '/activities', { kind: 'promise', promiseOn: day(-1) })).status, 400, 'promise in the past');
+  assert.equal((await c.post(base + '/activities', { kind: 'promise', promiseOn: day(3), text: 'after GST refund' })).status, 200);
+  assert.equal((await c.get(base)).data.book.promiseOn, day(3));
+  assert.equal((await c.post(base + '/activities', { kind: 'note', text: '' })).status, 400);
+
+  assert.equal((await c.post(base + '/payments', { amount: 150001, paidOn: day() })).status, 400, 'more than outstanding');
+  assert.equal((await c.post(base + '/payments', { amount: 1, paidOn: day(2) })).status, 400, 'future date');
+  assert.equal((await c.post(base + '/payments', { amount: 120000, paidOn: day(), note: 'NEFT 4471' })).data.invoices, 2);
+  let d = (await c.get(base)).data;
+  assert.deepEqual(Object.fromEntries(d.invoices.map(i => [i.number, i.balance])), { 'INV-1': 0, 'INV-2': 30000 });
+  assert.equal(d.book.promiseOn, day(3), 'part payment keeps the promise');
+  // undo the second slice, then pay the rest
+  const slice = d.payments.find(p => p.invoice === 'INV-2');
+  assert.equal((await c.del(`${base}/payments/${slice.id}`)).status, 200);
+  assert.equal((await c.get(base)).data.invoices.find(i => i.number === 'INV-2').balance, 50000);
+  assert.equal((await c.post(base + '/payments', { amount: 50000, paidOn: day() })).status, 200);
+  d = (await c.get(base)).data;
+  assert.equal(d.book.promiseOn, null, 'paid in full: promise kept and cleared');
+  assert.equal((await c.post(base + '/payments', { amount: 1, paidOn: day() })).status, 400, 'nothing left');
+  dash = (await c.get(`/api/w/${c.ws}/books`)).data;
+  assert.equal(dash.totals.outstanding, 0); assert.equal(dash.totals.collected, 150000);
+  const iid = d.invoices.find(i => i.number === 'INV-2').id;
+  assert.equal((await c.del(`${base}/invoices/${iid}`)).status, 200);
+  assert.deepEqual((await c.get(base)).data.invoices.map(i => i.number), ['INV-1']);
+  const acts = (await c.get(`/api/w/${c.ws}/audit`)).data.events.map(e => e.action);
+  for (const a of ['invoice.added', 'invoice.deleted', 'payment.recorded', 'payment.deleted', 'book.promise']) assert.ok(acts.includes(a), 'audit has ' + a);
 });
 
-test('roles: invites, member sees only assigned books, viewer is read-only, admin limits', async () => {
+test('import: creates customers, updates part-payments, closes missing invoices, respects plan limits', async () => {
+  const c = await account('import@example.com');
+  const url = `/api/w/${c.ws}/import`;
+  const row = (customer, number, amount, outstanding, dueOff = -5) => ({ customer, number, issuedOn: day(dueOff - 30), dueOn: day(dueOff), amount, outstanding });
+  let r = await c.post(url, { rows: [row('Nova Retail', 'N-1', 1000, 1000), row('nova retail', 'N-2', 2000, 2000), row('Kapoor & Sons', 'K-1', 500, 500), row('Kapoor & Sons', 'K-1', 600, 600)] });
+  assert.deepEqual({ ...r.data, ok: undefined }, { ok: undefined, customers: 2, added: 3, updated: 0, closed: 0 }, 'names match ignoring case; a repeated row counts once');
+  const books = (await c.get(`/api/w/${c.ws}/books`)).data.books;
+  assert.deepEqual(books.map(b => [b.name, b.outstanding]).sort(), [['Kapoor & Sons', 600], ['Nova Retail', 3000]]);
+  // Second import: N-1 part paid, N-2 gone (paid), K-1 unchanged, a new invoice
+  r = await c.post(url, { rows: [row('Nova Retail', 'N-1', 1000, 400), row('Kapoor & Sons', 'K-1', 600, 600), row('Kapoor & Sons', 'K-2', 900, 900, 3)], closeMissing: true });
+  assert.deepEqual([r.data.customers, r.data.added, r.data.updated, r.data.closed], [0, 1, 2, 1]);
+  const nova = books.find(b => b.name === 'Nova Retail').id;
+  const d = (await c.get(`/api/w/${c.ws}/books/${nova}`)).data;
+  assert.deepEqual(d.invoices.map(i => [i.number, i.balance]).sort(), [['N-1', 400], ['N-2', 0]]);
+  assert.deepEqual(d.payments.map(p => [p.invoice, p.amount, p.note]).sort(), [['N-1', 600, 'From import'], ['N-2', 2000, 'Not in import, marked paid']]);
+  assert.equal((await c.get(`/api/w/${c.ws}/books`)).data.totals.collected, 2600, 'payments found by import count as collected');
+  assert.equal((await c.post(url, { rows: [{ ...row('X', 'X-1', 5, 5), dueOn: 'soon' }] })).status, 400);
+  assert.equal((await c.post(url, { rows: [] })).status, 400);
+  // Free plan: 10 customers
+  const many = Array.from({ length: 9 }, (_, i) => row('Shop ' + i, 'S-' + i, 100, 100));
+  r = await c.post(url, { rows: many });
+  assert.equal(r.status, 402, 'two existing plus nine new is over 10'); assert.equal(r.data.code, 'plan_limit');
+  assert.equal((await c.get(`/api/w/${c.ws}/books`)).data.books.length, 2, 'nothing half-imported');
+  assert.equal((await c.post(url, { rows: many.slice(0, 8) })).data.customers, 8);
+  assert.equal((await c.get(`/api/w/${c.ws}/audit`)).data.events.filter(e => e.action === 'invoices.imported').length, 3);
+});
+
+test('statement link: shows only that customer, pay link and QR, rotates and dies on archive', async () => {
+  const c = await account('links@example.com');
+  assert.equal((await c.patch(`/api/w/${c.ws}`, { upiId: 'not a upi id' })).status, 400);
+  assert.equal((await c.patch(`/api/w/${c.ws}`, { udyam: 'UDYAM-12' })).status, 400);
+  assert.equal((await c.patch(`/api/w/${c.ws}`, { reminderDays: [0.5] })).status, 400);
+  assert.equal((await c.patch(`/api/w/${c.ws}`, { upiId: 'links@okbank', udyam: 'udyam-mh-01-0001234', replyTo: 'accounts@links.example', reminderDays: [30, -3, 1, 1] })).status, 200);
+  const w = (await c.get(`/api/w/${c.ws}`)).data.workspace;
+  assert.deepEqual([w.upiId, w.udyam, w.replyTo, w.reminderDays], ['links@okbank', 'UDYAM-MH-01-0001234', 'accounts@links.example', [-3, 1, 30]]);
+  const one = (await c.post(`/api/w/${c.ws}/books`, { name: 'One & Co' })).data.id, two = (await c.post(`/api/w/${c.ws}/books`, { name: 'Two Ltd' })).data.id;
+  await inv(c, one, 'O-1', 123456, -3); await inv(c, one, 'O-2', 1000, 9); await inv(c, two, 'T-1', 999999);
+  const url = (await c.get(`/api/w/${c.ws}/books/${one}`)).data.statementUrl;
+  const pub = new Client(), path = t => '/api/public/statement/' + t;
+  let s = await pub.get(path(tokenOf(url)));
+  assert.equal(s.status, 200);
+  assert.equal(s.headers.get('x-robots-tag'), 'noindex');
+  assert.deepEqual(s.data.lines.map(l => l.number), ['O-1', 'O-2']);
+  assert.equal(s.data.total, 124456); assert.equal(s.data.overdue, 123456);
+  assert.equal(s.data.customer, 'One & Co'); assert.equal(s.data.udyam, 'UDYAM-MH-01-0001234');
+  assert.match(s.data.upi, /^upi:\/\/pay\?pa=links%40okbank&.*am=1244\.56/);
+  assert.match(s.data.qr, /^<svg/);
+  assert.ok(!JSON.stringify(s.data).includes('T-1'), 'other customers never shown');
+  const [id, sig] = tokenOf(url).split('.');
+  assert.equal((await pub.get(path(`${two}.${sig}`))).status, 404, 'signature is per customer');
+  assert.equal((await pub.get(path(id + '.' + 'A'.repeat(sig.length)))).status, 404);
+  assert.equal((await pub.get(path('nonsense'))).status, 404);
+  const fresh = (await c.post(`/api/w/${c.ws}/books/${one}/link`)).data.statementUrl;
+  assert.notEqual(fresh, url);
+  assert.equal((await pub.get(path(tokenOf(url)))).status, 404, 'old link stops working');
+  assert.equal((await pub.get(path(tokenOf(fresh)))).status, 200);
+  await c.post(`/api/w/${c.ws}/books/${one}/archive`);
+  assert.equal((await pub.get(path(tokenOf(fresh)))).status, 404, 'archived customer: link off');
+});
+
+test('reminders: manual send needs an email; automatic ones respect plan, days, promises, pauses and send once a day', async () => {
+  const c = await account('remind@example.com');
+  await c.patch(`/api/w/${c.ws}`, { replyTo: 'ar@remind.example', udyam: 'UDYAM-KA-02-0000042', reminderDays: [1, 7] });
+  const b = (await c.post(`/api/w/${c.ws}/books`, { name: 'Late Payer' })).data.id, base = `/api/w/${c.ws}/books/${b}`;
+  await inv(c, b, 'L-1', 250000, -1);
+  assert.equal((await c.post(base + '/remind')).data.code, 'no_email');
+  await c.patch(base, { contactEmail: 'ap@latepayer.example' });
+  assert.equal((await c.post(base + '/remind')).status, 200);
+  const m = (await outbox()).filter(x => x.to === 'ap@latepayer.example').pop();
+  assert.equal(m.replyTo, 'ar@remind.example');
+  assert.match(m.text, /₹2,500/); assert.match(m.text, /43B\(h\)/); assert.match(m.text, /#\/s\//);
+  assert.equal((await c.get(base)).data.activities[0].kind, 'reminder');
+  const sentTo = async () => (await outbox()).filter(x => x.to === 'ap@latepayer.example').length;
+  const tick = async () => (await (await fetch(BASE + '/api/dev/tick')).json()).sent;
+  const reset = () => sql('UPDATE books SET last_reminded_on = NULL WHERE id = $1', [b]);
+  await reset();
+  await c.patch(`/api/w/${c.ws}`, { remindersOn: true });
+  let before = await sentTo(); await tick();
+  assert.equal(await sentTo(), before, 'Free plan: no automatic reminders');
+  await sql('UPDATE workspaces SET trial_ends_at = $1 WHERE id = $2', [Math.floor(Date.now() / 1000) + 86400, c.ws]);
+  await tick();
+  assert.equal(await sentTo(), before + 1, 'one day late, day 1 is on the list');
+  await tick();
+  assert.equal(await sentTo(), before + 1, 'never twice in a day');
+  await reset();
+  await c.post(base + '/activities', { kind: 'promise', promiseOn: day(2) });
+  await tick(); assert.equal(await sentTo(), before + 1, 'waits for the promised date');
+  await c.del(base + '/promise');
+  await c.patch(base, { remindersPaused: true });
+  await tick(); assert.equal(await sentTo(), before + 1, 'paused customer');
+  await c.patch(base, { remindersPaused: false });
+  await c.patch(`/api/w/${c.ws}`, { reminderDays: [3] });
+  await tick(); assert.equal(await sentTo(), before + 1, 'not a reminder day');
+  await c.patch(`/api/w/${c.ws}`, { reminderDays: [1] });
+  await tick(); assert.equal(await sentTo(), before + 2);
+  // manual: three per customer per day (the first was sent above)
+  assert.equal((await c.post(base + '/remind')).status, 200);
+  assert.equal((await c.post(base + '/remind')).status, 200);
+  assert.equal((await c.post(base + '/remind')).status, 429);
+  before = await sentTo();
+  await c.post(base + '/payments', { amount: 250000, paidOn: day() });
+  await reset(); await tick();
+  assert.equal(await sentTo(), before, 'paid up: nothing to remind');
+});
+
+test('roles: invites, member sees only assigned customers, viewer is read-only, admin limits', async () => {
   const owner = await account('owner@example.com');
-  await owner.post(`/api/w/${owner.ws}/billing/checkout`, { plan: 'firm' });
-  const sub = (await owner.get(`/api/w/${owner.ws}/billing`)).data;
-  assert.equal(sub.mode, 'dev');
-  const meWs = (await owner.get(`/api/w/${owner.ws}`)).data;
-  // complete dev checkout
-  const st = (await owner.get(`/api/w/${owner.ws}/billing`));
   const subId = (await owner.post(`/api/w/${owner.ws}/billing/checkout`, { plan: 'firm' })).data.subscriptionId;
+  assert.equal((await owner.get(`/api/w/${owner.ws}/billing`)).data.mode, 'dev');
   assert.equal((await owner.post(`/api/w/${owner.ws}/billing/verify`, { razorpay_payment_id: 'pay_x', razorpay_subscription_id: subId, razorpay_signature: 'forged' })).status, 400);
   assert.equal((await owner.post(`/api/w/${owner.ws}/billing/verify`, { razorpay_payment_id: 'pay_x', razorpay_subscription_id: subId, razorpay_signature: 'dev' })).status, 200);
   assert.equal((await owner.get(`/api/w/${owner.ws}`)).data.plan.id, 'firm');
 
   const b1 = (await owner.post(`/api/w/${owner.ws}/books`, { name: 'Client One' })).data.id;
   const b2 = (await owner.post(`/api/w/${owner.ws}/books`, { name: 'Client Two' })).data.id;
-  // invite a member and a viewer
+  await inv(owner, b1, 'C1-1', 10000); await inv(owner, b2, 'C2-1', 20000);
   for (const [mail, role] of [['staff@example.com', 'member'], ['view@example.com', 'viewer'], ['adm@example.com', 'admin']]) {
     assert.equal((await owner.post(`/api/w/${owner.ws}/invites`, { email: mail, role })).status, 200);
   }
@@ -237,81 +385,64 @@ test('roles: invites, member sees only assigned books, viewer is read-only, admi
     assert.equal(s.data.signedIn, true); c.ws = owner.ws; c.user = (await c.get('/api/me')).data.user; return c;
   };
   const staff = await join('staff@example.com'), viewer = await join('view@example.com'), admin = await join('adm@example.com');
-  // invite token cannot be reused or used for a different email
   const reuse = await new Client().post('/api/auth/signup', { name: 'x', email: 'other@example.com', password: PW, inviteToken: await lastLink('staff@example.com', 'invite') });
   assert.equal(reuse.status, 400);
 
-  assert.equal((await staff.get(`/api/w/${owner.ws}/books`)).data.books.length, 0, 'member sees nothing until assigned');
-  assert.equal((await staff.get(`/api/w/${owner.ws}/books/${b1}`)).status, 404);
-  assert.equal((await owner.put(`/api/w/${owner.ws}/books/${b1}/assignees`, { userIds: [staff.user.id, viewer.user.id] })).status, 200);
-  assert.deepEqual((await staff.get(`/api/w/${owner.ws}/books`)).data.books.map(b => b.name), ['Client One']);
-  // Statements never leave the browser that opened them, so the book tells others who opened one and when.
-  assert.equal((await staff.get(`/api/w/${owner.ws}/books/${b1}`)).data.lastOpened, null);
-  await owner.post(`/api/w/${owner.ws}/books/${b1}/events`, { type: 'statement_opened', rows: 7, format: 'csv', month: '2026-10' });
-  const seen = (await staff.get(`/api/w/${owner.ws}/books/${b1}`)).data.lastOpened;
-  assert.deepEqual({ ...seen, at: typeof seen.at }, { by: 'Test User', mine: false, at: 'number', rows: 7, format: 'csv', month: '2026-10' });
-  assert.equal((await owner.get(`/api/w/${owner.ws}/books/${b1}`)).data.lastOpened.mine, true);
-  assert.equal((await staff.get(`/api/w/${owner.ws}/books/${b2}`)).status, 404, 'unassigned book hidden');
-  assert.equal((await staff.put(`/api/w/${owner.ws}/books/${b1}/months/2026-10`, { status: 'in_review' })).status, 200);
-  assert.equal((await staff.post(`/api/w/${owner.ws}/books`, { name: 'Sneaky' })).status, 403, 'member cannot create books');
-  assert.equal((await staff.post(`/api/w/${owner.ws}/invites`, { email: 'x@example.com', role: 'viewer' })).status, 403);
-  assert.equal((await staff.get(`/api/w/${owner.ws}/audit`)).status, 403);
-  assert.equal((await staff.post(`/api/w/${owner.ws}/billing/checkout`, { plan: 'pro' })).status, 403);
+  const w = owner.ws;
+  assert.equal((await staff.get(`/api/w/${w}/books`)).data.books.length, 0, 'member sees nothing until assigned');
+  assert.equal((await staff.get(`/api/w/${w}/books/${b1}`)).status, 404);
+  assert.equal((await owner.put(`/api/w/${w}/books/${b1}/assignees`, { userIds: [staff.user.id, viewer.user.id] })).status, 200);
+  const sd = (await staff.get(`/api/w/${w}/books`)).data;
+  assert.deepEqual(sd.books.map(b => b.name), ['Client One']);
+  assert.equal(sd.totals.outstanding, 10000, 'totals cover only my customers');
+  assert.equal((await staff.get(`/api/w/${w}/books/${b2}`)).status, 404, 'unassigned customer hidden');
+  assert.equal((await staff.post(`/api/w/${w}/books/${b2}/payments`, { amount: 1, paidOn: day() })).status, 404);
+  assert.equal((await staff.post(`/api/w/${w}/books/${b1}/payments`, { amount: 1000, paidOn: day() })).status, 200, 'member records payments');
+  assert.equal((await staff.post(`/api/w/${w}/books/${b1}/activities`, { kind: 'call', text: 'Spoke to accounts' })).status, 200);
+  assert.equal((await staff.post(`/api/w/${w}/books`, { name: 'Sneaky' })).status, 403, 'member cannot create customers');
+  assert.equal((await staff.post(`/api/w/${w}/import`, { rows: [{ customer: 'Z', number: 'Z', issuedOn: day(), dueOn: day(), amount: 1 }] })).status, 403, 'member cannot import');
+  assert.equal((await staff.patch(`/api/w/${w}`, { remindersOn: true })).status, 403);
+  assert.equal((await staff.post(`/api/w/${w}/invites`, { email: 'x@example.com', role: 'viewer' })).status, 403);
+  assert.equal((await staff.get(`/api/w/${w}/audit`)).status, 403);
+  assert.equal((await staff.post(`/api/w/${w}/billing/checkout`, { plan: 'pro' })).status, 403);
 
-  assert.equal((await viewer.get(`/api/w/${owner.ws}/books/${b1}/rules`)).status, 200);
-  assert.equal((await viewer.put(`/api/w/${owner.ws}/books/${b1}/rules`, { version: 0, doc: { nameRules: { swiggy: 'purchase' }, overrides: {}, selfKw: '' } })).status, 403, 'viewer cannot edit rules');
-  assert.equal((await viewer.put(`/api/w/${owner.ws}/books/${b1}/months/2026-10`, { status: 'done' })).status, 403);
+  const vd = (await viewer.get(`/api/w/${w}/books/${b1}`)).data;
+  assert.equal(vd.canEdit, false); assert.equal(vd.activities[0].kind, 'call');
+  for (const [m, u, body] of [['post', '/payments', { amount: 1, paidOn: day() }], ['post', '/invoices', { number: 'V', issuedOn: day(), dueOn: day(), amount: 1 }],
+    ['post', '/activities', { kind: 'note', text: 'x' }], ['post', '/remind'], ['post', '/link'], ['patch', '', { name: 'x' }]]) {
+    assert.equal((await viewer[m](`/api/w/${w}/books/${b1}${u}`, body)).status, 403, `viewer ${m} ${u}`);
+  }
+  assert.equal((await admin.post(`/api/w/${w}/import`, { rows: [{ customer: 'Client Two', number: 'C2-2', issuedOn: day(), dueOn: day(), amount: 1 }] })).status, 200, 'admin imports');
 
-  // admin cannot change owner or create owners, cannot remove the last owner
-  assert.equal((await admin.patch(`/api/w/${owner.ws}/members/${owner.user.id}`, { role: 'viewer' })).status, 403);
-  assert.equal((await admin.patch(`/api/w/${owner.ws}/members/${staff.user.id}`, { role: 'owner' })).status, 403);
-  assert.equal((await admin.patch(`/api/w/${owner.ws}/members/${staff.user.id}`, { role: 'viewer' })).status, 200);
-  assert.equal((await owner.del(`/api/w/${owner.ws}/members/${owner.user.id}`)).status, 409, 'last owner cannot leave');
-  // removal revokes access immediately
-  assert.equal((await owner.del(`/api/w/${owner.ws}/members/${staff.user.id}`)).status, 200);
-  assert.equal((await staff.get(`/api/w/${owner.ws}/books`)).status, 404);
-  // audit trail captured the actions
-  const actions = (await owner.get(`/api/w/${owner.ws}/audit`)).data.events.map(e => e.action);
-  for (const a of ['member.removed', 'member.role_changed', 'book.assigned', 'invite.sent', 'book.created', 'book.month_status']) assert.ok(actions.includes(a), 'audit has ' + a);
-});
-
-test('rules: optimistic concurrency and size/shape validation', async () => {
-  const c = await account('rules@example.com');
-  const b = (await c.post(`/api/w/${c.ws}/books`, { name: 'Me' })).data.id;
-  const doc = { nameRules: { 'rahul kumar': 'transfer' }, overrides: {}, selfKw: 'MY NAME' };
-  assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 0, doc })).data.version, 1);
-  assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 0, doc })).status, 409, 'stale version refused');
-  assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, nameRules: { x: 'not-a-category' } } })).status, 400);
-  assert.deepEqual((await c.get(`/api/w/${c.ws}/books/${b}/rules`)).data.doc, doc);
-  assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, overrides: { '2026-09-01|0|1762|UPI/DR/123/STARBUCKS': 'purchase' } } })).status, 400, 'statement lines refused');
-  const tally = { bank: 'HDFC Bank A/c', ledgers: { income: 'Professional Fees' }, parties: { 'sharma traders': 'Sharma Traders (Creditor)' } };
-  assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, tally: { ...tally, parties: { x: 'y'.repeat(101) } } } })).status, 400, 'over-long party ledger refused');
-  assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, tally: { ...tally, ledgers: { salary: 'x' } } } })).status, 400, 'unknown type in Tally map refused');
-  assert.equal((await c.put(`/api/w/${c.ws}/books/${b}/rules`, { version: 1, doc: { ...doc, tally } })).status, 200);
-  assert.deepEqual((await c.get(`/api/w/${c.ws}/books/${b}/rules`)).data.doc.tally, tally, 'Tally ledger names saved');
+  assert.equal((await admin.patch(`/api/w/${w}/members/${owner.user.id}`, { role: 'viewer' })).status, 403);
+  assert.equal((await admin.patch(`/api/w/${w}/members/${staff.user.id}`, { role: 'owner' })).status, 403);
+  assert.equal((await admin.patch(`/api/w/${w}/members/${staff.user.id}`, { role: 'viewer' })).status, 200);
+  assert.equal((await owner.del(`/api/w/${w}/members/${owner.user.id}`)).status, 409, 'last owner cannot leave');
+  assert.equal((await owner.del(`/api/w/${w}/members/${staff.user.id}`)).status, 200);
+  assert.equal((await staff.get(`/api/w/${w}/books`)).status, 404);
+  const actions = (await owner.get(`/api/w/${w}/audit`)).data.events.map(e => e.action);
+  for (const a of ['member.removed', 'member.role_changed', 'book.assigned', 'invite.sent', 'book.created', 'payment.recorded', 'book.call', 'invoices.imported']) assert.ok(actions.includes(a), 'audit has ' + a);
 });
 
 test('plan limits enforced on the server', async () => {
-  const c = await account('free@example.com', { kind: 'personal' });
-  assert.equal((await c.post(`/api/w/${c.ws}/books`, { name: 'One' })).status, 200);
-  const r = await c.post(`/api/w/${c.ws}/books`, { name: 'Two' });
+  const c = await account('free@example.com');
+  for (let i = 0; i < 10; i++) assert.equal((await c.post(`/api/w/${c.ws}/books`, { name: 'C' + i })).status, 200);
+  const r = await c.post(`/api/w/${c.ws}/books`, { name: 'Eleven' });
   assert.equal(r.status, 402); assert.equal(r.data.code, 'plan_limit');
   assert.equal((await c.post(`/api/w/${c.ws}/invites`, { email: 'friend@example.com', role: 'viewer' })).status, 402, 'free plan has one seat');
 });
 
 test('free Pro trial: Pro limits until it ends, then Free', async () => {
-  const c = await account('trial@example.com', { kind: 'personal' });
+  const c = await account('trial@example.com');
   assert.equal((await new Client().get('/api/me')).data.trialDays, 0, 'trial length is public for the landing page');
-  const pg = new (require('pg').Client)({ connectionString: dbUrl }); await pg.connect();
   const end = Math.floor(Date.now() / 1000) + 30 * 86400;
-  await pg.query('UPDATE workspaces SET trial_ends_at = $1 WHERE id = $2', [end, c.ws]);
+  await sql('UPDATE workspaces SET trial_ends_at = $1 WHERE id = $2', [end, c.ws]);
   assert.equal((await c.get(`/api/w/${c.ws}`)).data.plan.id, 'pro');
   assert.equal((await c.get(`/api/w/${c.ws}/billing`)).data.trialEndsAt, end);
-  for (const name of ['One', 'Two']) assert.equal((await c.post(`/api/w/${c.ws}/books`, { name })).status, 200, 'trial gets Pro limits');
-  await pg.query('UPDATE workspaces SET trial_ends_at = $1 WHERE id = $2', [end - 31 * 86400, c.ws]);
-  await pg.end();
+  for (let i = 0; i < 11; i++) assert.equal((await c.post(`/api/w/${c.ws}/books`, { name: 'T' + i })).status, 200, 'trial gets Pro limits');
+  await sql('UPDATE workspaces SET trial_ends_at = $1 WHERE id = $2', [end - 31 * 86400, c.ws]);
   assert.equal((await c.get(`/api/w/${c.ws}`)).data.plan.id, 'free', 'trial over: Free');
-  assert.equal((await c.post(`/api/w/${c.ws}/books`, { name: 'Three' })).status, 402);
+  assert.equal((await c.post(`/api/w/${c.ws}/books`, { name: 'Twelve' })).status, 402);
 });
 
 test('owners can require two-step sign-in for the whole workspace', async () => {
@@ -378,7 +509,7 @@ test('cancelling moves the workspace to cancelled, Free once the period ends', a
   assert.ok(r.currentPeriodEnd > b.currentPeriodEnd, 'resumed period starts after the one already paid');
 });
 
-test('operator console requires listed email and MFA, hides client data', async () => {
+test('operator console requires listed email and MFA, hides customer data', async () => {
   const normal = await account('normal@example.com');
   assert.equal((await normal.get('/api/ops/overview')).status, 404);
   const ops = await account('ops@example.com');
@@ -388,14 +519,14 @@ test('operator console requires listed email and MFA, hides client data', async 
   const o = await ops.get('/api/ops/overview');
   assert.equal(o.status, 200);
   assert.ok(o.data.totals.users >= 2);
-  assert.ok(!JSON.stringify(o.data).includes('Alice Client'), 'no book names in operator view');
+  assert.ok(!JSON.stringify(o.data).includes('Alice Client'), 'no customer names in operator view');
   const target = o.data.workspaces.find(w => w.ownerEmail === 'normal@example.com');
   await ops.post(`/api/ops/workspaces/${target.id}/suspend`, { suspended: true });
   assert.equal((await normal.get(`/api/w/${normal.ws}`)).data.code, 'suspended');
 });
 
 test('data rights: export my data and delete account', async () => {
-  const c = await account('gone@example.com', { kind: 'personal' });
+  const c = await account('gone@example.com');
   const ex = await c.get('/api/me/export');
   assert.equal(ex.data.user.email, 'gone@example.com');
   assert.equal((await c.post('/api/me/delete', { password: 'wrong' })).status, 401);

@@ -5,9 +5,9 @@ const { httpError } = require('./security');
 /* ---------- plans ---------- */
 // Prices are placeholders: validate them with real customers before launch.
 const PLANS = {
-  free: { id: 'free', name: 'Free', priceInr: 0, books: 1, seats: 1, blurb: 'One book, one person.' },
-  pro: { id: 'pro', name: 'Pro', priceInr: 499, books: 15, seats: 3, blurb: 'Up to 15 books and 3 people.' },
-  firm: { id: 'firm', name: 'Firm', priceInr: 2499, books: 150, seats: 15, blurb: 'Up to 150 client books and 15 staff.' },
+  free: { id: 'free', name: 'Free', priceInr: 0, books: 10, seats: 1, blurb: 'Up to 10 customers, one person.' },
+  pro: { id: 'pro', name: 'Pro', priceInr: 499, books: 250, seats: 3, blurb: 'Up to 250 customers and 3 people.' },
+  firm: { id: 'firm', name: 'Business', priceInr: 2499, books: 2500, seats: 15, blurb: 'Up to 2,500 customers and 15 people.' },
 };
 const PAID_OK = new Set(['active', 'authenticated', 'pending']); // pending = retrying a failed charge; keep access during retries
 const onTrial = ws => !!ws.trial_ends_at && ws.trial_ends_at * 1000 > Date.now(); // trial_ends_at is in seconds, like current_period_end
@@ -34,13 +34,12 @@ const PERMS = {
   'workspace.security': 'owner', // require two-step sign-in for everyone
   'members.read': 'viewer',
   'members.manage': 'admin',
-  'books.create': 'admin',
-  'books.update': 'member',      // only assigned books for members
+  'books.create': 'admin',       // a book is a customer
+  'books.update': 'member',      // only assigned customers for members: details, invoices, payments, notes, reminders
   'books.archive': 'admin',
   'books.assign': 'admin',
-  'books.read_all': 'admin',     // admins and owners see every book; others see assigned books
-  'months.update': 'member',
-  'rules.update': 'member',
+  'books.read_all': 'admin',     // admins and owners see every customer; others see assigned ones
+  'invoices.import': 'admin',
   'audit.read': 'admin',
   'billing.read': 'admin',
   'billing.manage': 'owner',
@@ -63,10 +62,10 @@ const need = perm => (req, res, next) => (can(req.role, perm) ? next() : next(ht
 
 async function bookFor(db, req, bookId) {
   const b = await db.prepare('SELECT * FROM books WHERE id = ? AND workspace_id = ?').get(bookId, req.ws.id);
-  if (!b) throw httpError(404, 'Book not found.', 'not_found');
+  if (!b) throw httpError(404, 'Customer not found.', 'not_found');
   if (!can(req.role, 'books.read_all')) {
     const a = await db.prepare('SELECT 1 FROM book_assignments WHERE book_id = ? AND user_id = ?').get(bookId, req.user.id);
-    if (!a) throw httpError(404, 'Book not found.', 'not_found');
+    if (!a) throw httpError(404, 'Customer not found.', 'not_found');
   }
   return b;
 }
@@ -85,17 +84,17 @@ const mailHtml = text => '<div style="font-family:system-ui,sans-serif;font-size
 // Email transports, in order: Resend or Brevo HTTP API (work on hosts that block SMTP ports, such as Render's free tier),
 // SMTP, then (outside production only) an in-memory outbox printed to the console.
 // A refused or failed send is logged with the provider's reason and shown to the user as a clear 502, not a generic 500.
-async function sendMail(to, subject, text) {
-  try { await deliver(to, subject, text); } catch (e) {
+async function sendMail(to, subject, text, replyTo) {
+  try { await deliver(to, subject, text, replyTo); } catch (e) {
     console.error(new Date().toISOString(), 'mail failed:', e.message);
     throw httpError(502, 'We could not send the email just now. Try again in a few minutes.', 'mail_failed');
   }
 }
-async function deliver(to, subject, text) {
+async function deliver(to, subject, text, replyTo) {
   if (cfg.RESEND_API_KEY) {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST', headers: { authorization: `Bearer ${cfg.RESEND_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: cfg.MAIL_FROM, to: [to], subject, text, html: mailHtml(text) }),
+      body: JSON.stringify({ from: cfg.MAIL_FROM, to: [to], subject, text, html: mailHtml(text), ...(replyTo && { reply_to: replyTo }) }),
     });
     if (res.status !== 200) throw new Error(`Email provider refused the message (${res.status}): ${(await res.text()).slice(0, 200)}`);
     return;
@@ -105,18 +104,18 @@ async function deliver(to, subject, text) {
     const html = mailHtml(text);
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST', headers: { 'api-key': cfg.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ sender: { name: from[1] || cfg.APP_NAME, email: from[2] }, to: [{ email: to }], subject, textContent: text, htmlContent: html }),
+      body: JSON.stringify({ sender: { name: from[1] || cfg.APP_NAME, email: from[2] }, to: [{ email: to }], subject, textContent: text, htmlContent: html, ...(replyTo && { replyTo: { email: replyTo } }) }),
     });
     if (res.status !== 201) throw new Error(`Email provider refused the message (${res.status}): ${(await res.text()).slice(0, 200)}`);
     return;
   }
   if (cfg.SMTP_URL) {
     if (!transport) transport = require('nodemailer').createTransport(cfg.SMTP_URL);
-    await transport.sendMail({ from: cfg.MAIL_FROM, to, subject, text });
+    await transport.sendMail({ from: cfg.MAIL_FROM, to, subject, text, ...(replyTo && { replyTo }) });
     return;
   }
   if (cfg.isProd) throw new Error('No email transport configured');
-  outbox.push({ to, subject, text, at: Date.now() });
+  outbox.push({ to, subject, text, replyTo: replyTo || null, at: Date.now() });
   if (outbox.length > 200) outbox.shift();
   if (!cfg.isTest) console.log(`\n[mail to ${to}] ${subject}\n${text}\n`);
 }

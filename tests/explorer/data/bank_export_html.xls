@@ -1,7 +1,0 @@
-<html><body><table>
-<tr><td>Account statement</td></tr>
-<tr><th>Txn Date</th><th>Description</th><th>Debit</th><th>Credit</th><th>Balance</th></tr>
-<tr><td>01-10-2026</td><td>UPI/DR/412345678901/SWIGGY/YESB/swiggy@ybl/Payment</td><td>250.00</td><td></td><td>9,750.00</td></tr>
-<tr><td>02-10-2026</td><td>NEFT CR ACME TECHNOLOGIES SALARY</td><td></td><td>50,000.00</td><td>59,750.00</td></tr>
-<tr><td>03-10-2026</td><td>ATM WDL MG ROAD</td><td>2,000.00</td><td></td><td>57,750.00</td></tr>
-</table></body></html>

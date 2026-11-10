@@ -31,14 +31,12 @@ jobs:
       - run: pip install playwright==1.56.0 openpyxl reportlab
       - run: python -m playwright install --with-deps chromium
       - run: npm run test:e2e
-      - run: npm run test:explorer
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: screenshots
           path: |
             tests/shots/
-            tests/explorer/shots/
 
   security:
     runs-on: ubuntu-24.04   # pinned: ubuntu-latest moves to a new major release on 2026-10-19

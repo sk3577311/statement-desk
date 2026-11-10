@@ -1,7 +1,7 @@
 {
   "name": "statement-desk",
   "version": "1.0.0",
-  "description": "Monthly bank statement review for individuals and accounting firms. Statements are processed in the browser.",
+  "description": "Receivables follow-up for Indian businesses: statements of account, automatic reminders and payment promises.",
   "main": "index.js",
   "scripts": {
     "start": "node server/index.js",
@@ -9,8 +9,7 @@
     "build": "node scripts/build-web.js",
     "test:api": "node --test tests/api.test.js tests/seed.test.js",
     "test:e2e": "python3 tests/e2e.py",
-    "test": "npm run build && npm run test:api && npm run test:e2e && npm run test:explorer",
-    "test:explorer": "python3 tests/explorer/run_tests.py",
+    "test": "npm run build && npm run test:api && npm run test:e2e",
     "seed:demo": "node scripts/seed-demo.js"
   },
   "keywords": [],
@@ -19,11 +18,9 @@
   "dependencies": {
     "@fontsource/ibm-plex-mono": "^5.3.0",
     "@fontsource/inter": "^5.3.0",
-    "chart.js": "^4.5.1",
     "express": "^4.22.3",
     "helmet": "^7.2.0",
     "nodemailer": "^10.1.6",
-    "pdfjs-dist": "^6.4.299",
     "pg": "^8.23.1",
     "qrcode": "^1.5.4",
     "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",

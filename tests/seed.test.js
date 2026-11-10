@@ -23,15 +23,17 @@ test('demo seed: owner, staff and viewer can sign in and see what their role all
       const get = async u => (await fetch(BASE + u, { headers: { cookie } })).json();
       const me = await get('/api/me');
       const firm = me.workspaces.find(w => w.kind === 'firm');
-      return { me, firm, books: (await get(`/api/w/${firm.id}/books`)).books, get };
+      return { me, firm, books: await get(`/api/w/${firm.id}/books`), get };
     };
     const owner = await login('owner'), staff = await login('staff'), viewer = await login('viewer');
-    assert.equal(owner.me.workspaces.length, 2);
+    assert.equal(owner.me.workspaces.length, 1);
     assert.equal(owner.firm.plan, 'firm');
-    assert.equal(owner.books.length, 8);
-    assert.equal(staff.books.length, 5);
-    assert.equal(viewer.books.length, 2);
-    assert.equal(new Set(owner.books.map(b => b.status)).size, 4, 'all four statuses present this month');
+    assert.equal(owner.books.books.length, 8);
+    assert.equal(staff.books.books.length, 5);
+    assert.equal(viewer.books.books.length, 2);
+    const age = owner.books.ageing;
+    assert.ok(['current', 'd30', 'd60', 'd90', 'older'].every(k => age[k] > 0), 'every ageing bucket has money in it');
+    assert.ok(owner.books.totals.collected > 0, 'some payments this month');
     assert.ok((await owner.get(`/api/w/${owner.firm.id}/audit`)).events.length > 10);
   } finally { srv.kill(); await new Promise(r => setTimeout(r, 300)); await testDb.drop(dbUrl); }
 });

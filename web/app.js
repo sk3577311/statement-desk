@@ -4,16 +4,12 @@
 /* ================================================================ basics */
 const root = document.getElementById('root');
 const G = { me: null, csrf: '', appName: 'Statement Desk', wsCache: new Map() };
-const STATUS = { awaiting: 'Awaiting statement', received: 'Statement received', in_review: 'In review', done: 'Done' };
 const ROLE_LABEL = { owner: 'Owner', admin: 'Admin', member: 'Staff', viewer: 'Viewer' };
-const ROLE_HELP = { owner: 'Everything, including billing and deleting the workspace', admin: 'Manage people, clients and assignments; see activity', member: 'Work on assigned books: statuses, notes, rules', viewer: 'Open assigned books read-only' };
-const nouns = ws => ws.kind === 'firm' ? { one: 'client', many: 'clients', One: 'Client', Many: 'Clients' } : { one: 'account', many: 'accounts', One: 'Account', Many: 'Accounts' };
+const ROLE_HELP = { owner: 'Everything, including billing and deleting the workspace', admin: 'Manage people and customers, import invoices, assign staff; see activity', member: 'Follow up assigned customers: payments, notes, promises, reminders', viewer: 'See assigned customers read-only' };
+const nouns = () => ({ one: 'customer', many: 'customers', One: 'Customer', Many: 'Customers' }); // a book is a customer
 const fmtDate = ms => ms ? new Date(ms).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
 const fmtDay = ms => ms ? new Date(ms).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '–';
 const inr = n => '₹' + Number(n).toLocaleString('en-IN');
-const monthLabel = m => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo - 1, 1)).toLocaleDateString('en-IN', { month: 'short', year: 'numeric', timeZone: 'UTC' }); };
-const shiftMonth = (m, d) => { const [y, mo] = m.split('-').map(Number); const t = new Date(Date.UTC(y, mo - 1 + d, 1)); return t.toISOString().slice(0, 7); };
-const thisMonth = () => new Date().toISOString().slice(0, 7);
 
 // Element builder. User data is only ever set as text, never parsed as HTML.
 try { document.documentElement.dataset.theme = localStorage.getItem('theme') || localStorage.getItem('lpTheme') || 'dark'; const dn = localStorage.getItem('density'); if (dn) document.documentElement.dataset.density = dn; } catch {}
@@ -22,7 +18,7 @@ function toggleDensity() { const d = isComfy() ? 'compact' : 'comfortable'; docu
 const isDark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
 function toggleTheme(btn) { const t = isDark() ? 'light' : 'dark'; document.documentElement.dataset.theme = t; try { localStorage.setItem('theme', t); } catch {} if (btn) btn.textContent = t === 'dark' ? 'Light theme' : 'Dark theme'; }
 
-// ---- Command palette (Cmd/Ctrl+K): jump to any page, client or workspace. Built from what is already on screen, so it respects permissions. ----
+// ---- Command palette (Cmd/Ctrl+K): jump to any page, customer or workspace. Built from what is already on screen, so it respects permissions. ----
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl+';
 function openPalette() {
   if (!G.me?.user || document.querySelector('.pal')) return;
@@ -31,7 +27,7 @@ function openPalette() {
   document.querySelectorAll('.nav a').forEach(a => add('Go to', a.textContent, () => { location.hash = a.getAttribute('href').slice(1); }));
   add('Go to', 'My account', () => { location.hash = '/account'; }); if (G.me?.user?.operator) add('Go to', 'Operator console', () => { location.hash = '/ops'; });
   const wid = (location.hash.match(/^#\/w\/([^/?]+)/) || [])[1];
-  if (G.books && G.books.wid === wid) G.books.list.forEach(b => add('Clients', b.name, () => go(`/w/${wid}/books/${b.id}`), b.contactEmail));
+  if (G.books && G.books.wid === wid) G.books.list.forEach(b => add('Customers', b.name, () => go(`/w/${wid}/books/${b.id}`), b.contactEmail));
   (G.me.workspaces || []).forEach(w => add('Workspaces', 'Switch to ' + w.name, () => go('/w/' + w.id)));
   add('Actions', isDark() ? 'Switch to light theme' : 'Switch to dark theme', () => toggleTheme(document.querySelector('.theme-toggle')));
   add('Actions', isComfy() ? 'Switch to compact view' : 'Switch to comfortable view', toggleDensity);
@@ -39,7 +35,7 @@ function openPalette() {
   add('Actions', 'Sign out', signOut);
   let sel = 0, shown = [];
   const list = h('ul', { class: 'pal-list', role: 'listbox' });
-  const input = h('input', { class: 'pal-input', type: 'text', placeholder: 'Search pages, clients, workspaces…', 'aria-label': 'Command palette', autocomplete: 'off', spellcheck: 'false' });
+  const input = h('input', { class: 'pal-input', type: 'text', placeholder: 'Search pages, customers, workspaces…', 'aria-label': 'Command palette', autocomplete: 'off', spellcheck: 'false' });
   const close = () => { wrap.remove(); prev?.focus?.(); };
   const run = i => { const it = shown[i]; if (!it) return; close(); it.run(); };
   const draw = () => {
@@ -64,7 +60,7 @@ function openPalette() {
   document.body.append(wrap); draw(); input.focus();
 }
 addEventListener('keydown', e => { if (!(e.metaKey || e.ctrlKey)) return; if (e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); } else if (e.key === '\\') { e.preventDefault(); togglePin(); } });
-async function signOut() { await api('POST', '/api/auth/logout', {}); try { indexedDB.deleteDatabase('sd-statements'); } catch {} G.me = null; G.csrf = ''; G.wsCache.clear(); go('/login'); }
+async function signOut() { await api('POST', '/api/auth/logout', {}); G.me = null; G.csrf = ''; G.wsCache.clear(); go('/login'); }
 function togglePin() {
   const sh = document.querySelector('.shell'); if (!sh) return;
   const on = sh.classList.toggle('pinned');
@@ -119,8 +115,8 @@ function dialog(title, body, actions) {
 function busy(btn, fn) {
   return async (e) => { e?.preventDefault?.(); if (btn.disabled) return; btn.disabled = true; btn.classList.add('loading'); try { await fn(); } finally { btn.disabled = false; btn.classList.remove('loading'); } };
 }
-function download(name, text) {
-  const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+function download(name, text, type = 'application/json') {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const a = h('a', { href: url, download: name }); document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
@@ -168,7 +164,7 @@ async function routeInner() {
     if (hash === '/') { root.replaceChildren(pageHome()); return; }
     authFrame(h('h2', null, 'Cannot reach the server'), h('p', { class: 'muted' }, e.message), h('button', { class: 'btn', onclick: route }, 'Try again')); return;
   }
-  const pub = { login: pageLogin, signup: pageSignup, forgot: pageForgot, reset: pageReset, verify: pageVerify, invite: pageInvite, mfa: pageMfa, security: pageDoc, privacy: pageDoc, terms: pageDoc };
+  const pub = { login: pageLogin, signup: pageSignup, forgot: pageForgot, reset: pageReset, verify: pageVerify, invite: pageInvite, mfa: pageMfa, s: pageStatement, security: pageDoc, privacy: pageDoc, terms: pageDoc };
   if (pub[p0]) return pub[p0](p0 in DOCS ? p0 : p1);
   if (!me.user) { if (hash === '/') return root.replaceChildren(pageHome()); sessionStorage.setItem('after', hash); return go(me.mfaPending ? '/mfa' : '/login'); }
   const pendingInvite = sessionStorage.getItem('invite');
@@ -239,11 +235,11 @@ function openMenu(info, active) {
 function shell(info, active, content) {
   const me = G.me;
   const wid = info?.workspace.id;
-  const n = info ? nouns(info.workspace) : null;
+  const n = nouns();
   const link = (key, href, label) => h('a', { href: '#' + href, 'aria-current': active === key ? 'page' : null, title: label }, icon(key), h('span', { class: 'lbl' }, label));
   const nav = h('nav', { class: 'nav', 'aria-label': 'Sections' },
     info ? link('board', `/w/${wid}`, n.Many) : link('home', '/', 'Home'),
-    info && (info.workspace.kind === 'firm' || info.plan.seats > 1) && link('team', `/w/${wid}/team`, 'Team'),
+    info && link('team', `/w/${wid}/team`, 'Team'),
     info?.permissions['billing.read'] && link('billing', `/w/${wid}/billing`, 'Billing'),
     info?.permissions['audit.read'] && link('activity', `/w/${wid}/activity`, 'Activity'),
     info?.permissions['workspace.update'] && link('settings', `/w/${wid}/settings`, 'Settings'),
@@ -270,10 +266,10 @@ function pageNoWorkspace() {
 function authFrame(...kids) {
   // Split screen: brand panel on the left (hidden on phones), the form on the right.
   root.replaceChildren(h('div', { class: 'auth' },
-    h('aside', { class: 'auth-side' }, h('div', { class: 'auth-side-in' }, brand(), h('p', null, 'Monthly bank statement review for accounting firms. Statements stay in your browser.'))),
+    h('aside', { class: 'auth-side' }, h('div', { class: 'auth-side-in' }, brand(), h('p', null, 'Get paid faster. Statements of account, automatic reminders and follow-ups for every unpaid invoice.'))),
     h('div', { class: 'auth-main' }, h('a', { class: 'auth-home', href: '#/' }, '← Home'),
       h('div', { class: 'auth-card' }, brand(), h('div', { class: 'panel form' }, kids),
-        h('p', { class: 'promise' }, 'Statements are read inside your browser and never uploaded to our servers. ', h('a', { href: '#/security' }, 'Security'))))));
+        h('p', { class: 'promise' }, 'Encrypted in transit, isolated per company, every action logged. ', h('a', { href: '#/security' }, 'Security'))))));
 }
 
 /* ================================================================ auth pages */
@@ -310,29 +306,20 @@ function pageMfa() {
   code.focus();
 }
 // Length of the free Pro period, from the server (TRIAL_DAYS); '' when there is none.
-// Statements stay in the browser that opened them, so tell everyone else whom to ask for the file.
-function openedText(o) {
-  const what = (o.month ? `the ${monthLabel(o.month)} statement` : 'a statement') + (o.format ? ` (${o.format.toUpperCase()}${o.rows != null ? `, ${o.rows} entries` : ''})` : '');
-  return `${o.mine ? 'You' : o.by} opened ${what} on ${fmtDay(o.at)}. Statements stay in the browser that opened them and are never uploaded, so ${o.mine ? 'open the file again in the explorer' : `ask ${o.by} for the file and open it in the explorer`}.`;
-}
 function trialText() { const d = G.me?.trialDays || 0; return !d ? '' : d >= 60 ? `${Math.round(d / 30)} months` : `${d} days`; }
 function pageSignup() {
   if (G.me?.user) return afterLogin();
   const inviteToken = sessionStorage.getItem('signupInvite');
-  let kind = 'firm';
   const name = input('name', { autocomplete: 'name', required: true, maxlength: 80 });
   const email = input('email', { type: 'email', autocomplete: 'email', required: true });
   const pw = input('password', { type: 'password', autocomplete: 'new-password', required: true, minlength: 10 });
-  const wsName = input('wsname', { maxlength: 80, placeholder: 'e.g. Malik & Co' });
-  const wsLabel = h('label', { for: 'wsname' }, 'Firm name');
-  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Who is this for' },
-    h('button', { type: 'button', 'aria-pressed': 'true', 'data-v': 'firm' }, 'My clients'), h('button', { type: 'button', 'aria-pressed': 'false', 'data-v': 'personal' }, 'Just me'));
-  seg.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; kind = b.dataset.v; [...seg.children].forEach(x => x.setAttribute('aria-pressed', String(x === b))); wsLabel.textContent = kind === 'firm' ? 'Firm name' : 'Workspace name'; wsName.placeholder = kind === 'firm' ? 'e.g. Malik & Co' : 'e.g. My accounts'; });
+  const wsName = input('wsname', { maxlength: 80, placeholder: 'e.g. Malik Traders Pvt Ltd' });
+  const wsLabel = h('label', { for: 'wsname' }, 'Company name');
   const err = errBox(), btn = h('button', { class: 'btn primary block', type: 'submit' }, 'Create account');
   const form = h('form', { class: 'form', onsubmit: busy(btn, async () => {
     err.hidden = true;
     try {
-      const r = await api('POST', '/api/auth/signup', { name: name.value, email: email.value, password: pw.value, kind, workspaceName: wsName.value || undefined, inviteToken: inviteToken || undefined });
+      const r = await api('POST', '/api/auth/signup', { name: name.value, email: email.value, password: pw.value, workspaceName: wsName.value || undefined, inviteToken: inviteToken || undefined });
       sessionStorage.removeItem('signupInvite');
       if (r.signedIn) sessionStorage.removeItem('invite'); // the invitation was accepted as part of sign-up
       if (r.signedIn) { G.wsCache.clear(); return go('/w/' + r.workspaceId); }
@@ -340,7 +327,6 @@ function pageSignup() {
     } catch (e) { showErr(err, e); }
   }) }, h('h1', null, inviteToken ? 'Join your team' : 'Create your account'), err,
     inviteToken ? h('p', { class: 'muted small' }, 'Use the email address the invitation was sent to.') : trialText() ? h('p', { class: 'muted small', style: 'margin:0' }, `Pro is free for your first ${trialText()}. No card needed.`) : null,
-    inviteToken ? null : h('div', { class: 'field' }, h('span', { class: 'hint' }, 'Who are you reviewing statements for?'), seg),
     field('Your name', name), field('Email', email), field('Password', pw, 'At least 10 characters. A short sentence works well.'),
     inviteToken ? null : h('div', { class: 'field' }, wsLabel, wsName), btn,
     h('div', { class: 'auth-foot' }, h('a', { href: '#/login' }, 'I already have an account')));
@@ -382,98 +368,77 @@ async function pageInvite(token) {
   authFrame(h('h1', null, 'Join workspace'), h('p', null, `Signed in as ${G.me.user.email}.`), err, btn, h('a', { href: '#/' }, 'Not now'));
 }
 
-/* ================================================================ board (clients for the month) */
+/* ================================================================ receivables dashboard */
+const rs = p => inr(Math.round(p) / 100); // paise → ₹
+const dayLabel = d => d ? new Date(d + 'T00:00:00Z').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'UTC' }) : '–';
+const lateText = n => n > 0 ? `${n} day${n === 1 ? '' : 's'} late` : n === 0 ? 'Due today' : `Due in ${-n} day${n === -1 ? '' : 's'}`;
+const AGE = [['current', 'Not due yet'], ['d30', '1–30 days'], ['d60', '31–60 days'], ['d90', '61–90 days'], ['older', 'Over 90 days']];
+function nextStep(b, today) {
+  if (!b.outstanding) return h('span', { class: 'tiny faint' }, 'Paid up');
+  if (b.promiseOn) return b.promiseOn >= today ? h('span', { class: 'pill good' }, 'Promised ' + dayLabel(b.promiseOn)) : h('span', { class: 'pill bad' }, 'Promise missed ' + dayLabel(b.promiseOn));
+  if (!b.contactEmail) return h('span', { class: 'pill warn' }, 'No email');
+  if (b.remindersPaused) return h('span', { class: 'tiny faint' }, 'Reminders paused');
+  return h('span', { class: 'tiny faint' }, b.lastRemindedOn ? 'Reminded ' + dayLabel(b.lastRemindedOn) : 'Not reminded yet');
+}
 async function pageBoard(info) {
-  const wid = info.workspace.id, n = nouns(info.workspace);
-  const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  const month = /^\d{4}-\d{2}$/.test(q.get('m') || '') ? q.get('m') : thisMonth();
-  const data = await api('GET', `/api/w/${wid}/books?month=${month}`);
+  const wid = info.workspace.id, n = nouns();
+  const data = await api('GET', `/api/w/${wid}/books`);
   G.books = { wid, list: data.books };
-  let filter = q.get('s') || 'all', search = '';
-  const counts = { awaiting: 0, received: 0, in_review: 0, done: 0 };
-  data.books.forEach(b => counts[b.status]++);
-  const canStatus = info.permissions['months.update'];
-
+  let filter = 'all', search = '';
+  const FILTERS = { all: () => true, late: b => b.overdue > 0, promised: b => b.promiseOn && b.outstanding, noemail: b => b.outstanding && !b.contactEmail };
   const tbody = h('tbody');
   const render = () => {
-    const rows = data.books.filter(b => (filter === 'all' || b.status === filter) && (!search || (b.name + ' ' + b.contactEmail + ' ' + b.assignees.map(a => a.name).join(' ')).toLowerCase().includes(search)));
+    const rows = data.books.filter(b => FILTERS[filter](b) && (!search || (b.name + ' ' + b.contactEmail + ' ' + b.assignees.map(a => a.name).join(' ')).toLowerCase().includes(search)))
+      .sort((a, b) => b.overdue - a.overdue || b.outstanding - a.outstanding || a.name.localeCompare(b.name));
     tbody.replaceChildren(...(rows.length ? rows.map(b => h('tr', null,
       h('td', { class: 'name' }, h('a', { href: `#/w/${wid}/books/${b.id}` }, b.name), b.contactEmail ? h('div', { class: 'tiny faint' }, b.contactEmail) : null),
-      h('td', null, h('div', { class: 'chips' }, b.assignees.length ? b.assignees.map(a => h('span', { class: 'chip' }, a.name)) : h('span', { class: 'tiny faint' }, info.workspace.kind === 'firm' ? 'Unassigned' : ''))),
-      h('td', null, canStatus ? statusSelect(wid, b, month, () => { counts[b.status]++; }) : h('span', null, h('span', { class: 'dot st-' + b.status }), STATUS[b.status])),
-      h('td', { class: 'small muted' }, b.statusUpdatedAt ? fmtDay(b.statusUpdatedAt) : '–'),
-      h('td', null, h('a', { class: 'btn sm', href: `/explorer.html?w=${wid}&b=${b.id}` }, 'Open statement')),
+      h('td', { class: 'num r' }, b.outstanding ? rs(b.outstanding) : '–', b.open ? h('div', { class: 'tiny faint' }, `${b.open} invoice${b.open === 1 ? '' : 's'}`) : null),
+      h('td', { class: 'num r' }, b.overdue ? h('span', { class: 'late' }, rs(b.overdue)) : '–', b.daysLate ? h('div', { class: 'tiny faint' }, `oldest ${b.daysLate} days`) : b.nextDue ? h('div', { class: 'tiny faint' }, 'next due ' + dayLabel(b.nextDue)) : null),
+      h('td', null, nextStep(b, data.today)),
+      h('td', null, h('div', { class: 'chips' }, b.assignees.length ? b.assignees.map(a => h('span', { class: 'chip' }, a.name)) : h('span', { class: 'tiny faint' }, 'Unassigned'))),
     )) : [h('tr', null, h('td', { colspan: 5 }, h('div', { class: 'empty' }, data.books.length ? 'Nothing matches.' : emptyBoard(info))))]));
   };
-  const statBar = h('div', { class: 'statbar', role: 'group', 'aria-label': 'Filter by status' },
-    Object.keys(STATUS).map(k => h('button', { 'aria-pressed': String(filter === k), onclick: e => { filter = filter === k ? 'all' : k; [...statBar.children].forEach(x => x.setAttribute('aria-pressed', 'false')); if (filter !== 'all') e.currentTarget.setAttribute('aria-pressed', 'true'); render(); } },
-      h('span', { class: 'small muted' }, h('span', { class: 'dot st-' + k }), STATUS[k]), h('span', { class: 'v' }, counts[k]))));
-  const ORDER = ['done', 'in_review', 'received', 'awaiting'];
-  const prog = h('div', { class: 'prog', role: 'img', 'aria-label': `${counts.done} of ${data.books.length} done` }, ORDER.map(k => h('span', { class: 'st-' + k, title: STATUS[k] + ': ' + counts[k], style: 'flex-grow:0' })));
-  requestAnimationFrame(() => [...prog.children].forEach((el, i) => { el.style.flexGrow = counts[ORDER[i]]; }));
-  const usageNote = `${info.usage.books} of ${info.plan.books} ${info.plan.books === 1 ? n.one : n.many} on ${info.plan.name}`;
-  const addBtn = info.permissions['books.create'] ? h('button', { class: 'btn primary', onclick: () => addBookDialog(info) }, `Add ${n.one}`) : null;
+  const t = data.totals;
+  const tile = (key, label, value, sub) => h('button', { 'aria-pressed': String(filter === key), disabled: !FILTERS[key], onclick: e => {
+    filter = filter === key ? 'all' : key; [...statBar.children].forEach(x => x.setAttribute('aria-pressed', 'false')); if (filter !== 'all') e.currentTarget.setAttribute('aria-pressed', 'true'); render(); } },
+  h('span', { class: 'small muted' }, label), h('span', { class: 'v' }, value), sub ? h('span', { class: 'tiny faint' }, sub) : null);
+  const promised = data.books.filter(FILTERS.promised).length;
+  const statBar = h('div', { class: 'statbar', role: 'group', 'aria-label': 'Filter customers' },
+    tile('all', 'Outstanding', rs(t.outstanding), `${t.customers} ${t.customers === 1 ? n.one : n.many}`),
+    tile('late', 'Overdue', rs(t.overdue), `${t.late} ${t.late === 1 ? n.one : n.many} late`),
+    tile('promised', 'Promised', String(promised), 'payment promises'),
+    tile('collected', 'Collected this month', rs(t.collected), 'recorded payments'));
+  const ageTotal = AGE.reduce((s, [k]) => s + data.ageing[k], 0);
+  const ageing = ageTotal ? h('section', { class: 'panel stack', 'aria-label': 'Ageing' },
+    h('div', { class: 'spread' }, h('h2', null, 'Ageing'), h('span', { class: 'small muted' }, 'How long unpaid money has been due')),
+    h('div', { class: 'age-bar', role: 'img', 'aria-label': AGE.map(([k, l]) => `${l}: ${rs(data.ageing[k])}`).join(', ') }, AGE.map(([k], i) => h('span', { class: 'age-' + i, style: `flex-grow:${data.ageing[k]}` }))),
+    h('div', { class: 'age-legend' }, AGE.map(([k, l], i) => h('div', null, h('span', { class: 'small muted' }, h('i', { class: 'age-' + i }), l), h('b', { class: 'num' }, rs(data.ageing[k])))))) : null;
+  const usageNote = `${info.usage.books} of ${info.plan.books} ${n.many} on ${info.plan.name}`;
   render();
-  return h('div', null,
+  return h('div', { class: 'stack' },
     h('div', { class: 'page-head' },
-      h('div', null, h('div', { class: 'eyebrow' }, info.workspace.name), h('h1', null, `${n.Many} for `, h('em', null, monthLabel(month))), h('div', { class: 'small muted' }, usageNote)),
+      h('div', null, h('div', { class: 'eyebrow' }, info.workspace.name), h('h1', null, 'Receivables'), h('div', { class: 'small muted' }, usageNote)),
       h('div', { class: 'row' },
-        h('div', { class: 'month-nav' }, h('a', { class: 'btn sm', href: `#/w/${wid}?m=${shiftMonth(month, -1)}`, 'aria-label': 'Previous month' }, '‹'), h('span', { class: 'label' }, monthLabel(month)), h('a', { class: 'btn sm', href: `#/w/${wid}?m=${shiftMonth(month, 1)}`, 'aria-label': 'Next month' }, '›')),
-        addBtn)),
-    data.books.length ? autopilotBar(info, data.books, counts, month, k => { filter = k; [...statBar.children].forEach((x, i) => x.setAttribute('aria-pressed', String(Object.keys(STATUS)[i] === k))); render(); }) : null,
-    data.books.length ? h('div', { class: 'prog-wrap' }, prog, h('div', { class: 'small muted' }, `${counts.done} of ${data.books.length} done for ${monthLabel(month)}`)) : null,
-    statBar,
-    h('div', { class: 'row', style: 'margin-bottom:12px' }, h('input', { class: 'input', type: 'search', placeholder: `Search ${n.many} or staff`, 'aria-label': 'Search', style: 'max-width:340px', oninput: e => { search = e.target.value.trim().toLowerCase(); render(); } })),
-    h('div', { class: 'tbl-wrap' }, h('table', { class: 'board' }, h('thead', null, h('tr', null, h('th', null, n.One), h('th', null, 'Assigned'), h('th', null, 'Status'), h('th', null, 'Updated'), h('th', null, ''))), tbody)));
-}
-// Autopilot for the month board: what to do next, worked out from statuses only (never statement contents).
-function autopilotBar(info, books, counts, month, show) {
-  const n = nouns(info.workspace), firm = info.workspace.kind === 'firm', items = [];
-  if (counts.awaiting) items.push(h('div', { class: 'ap-item' }, h('span', { class: 'dot st-awaiting' }),
-    h('span', null, h('b', null, counts.awaiting), ` ${counts.awaiting === 1 ? n.one : n.many} still awaiting a statement`),
-    firm ? h('button', { class: 'btn sm primary', onclick: () => remindDialog(books.filter(b => b.status === 'awaiting'), month) }, 'Draft reminders') : h('button', { class: 'btn sm', onclick: () => show('awaiting') }, 'Show')));
-  if (counts.received) items.push(h('div', { class: 'ap-item' }, h('span', { class: 'dot st-received' }), h('span', null, h('b', null, counts.received), ' received, review not started'), h('button', { class: 'btn sm', onclick: () => show('received') }, 'Show')));
-  if (counts.in_review) items.push(h('div', { class: 'ap-item' }, h('span', { class: 'dot st-in_review' }), h('span', null, h('b', null, counts.in_review), ' in review'), h('button', { class: 'btn sm', onclick: () => show('in_review') }, 'Show')));
-  if (!items.length) items.push(h('div', { class: 'ap-item' }, h('span', { class: 'dot st-done' }), h('span', null, `All caught up for ${monthLabel(month)}.`)));
-  return h('section', { class: 'ap-bar', 'aria-label': 'Autopilot' },
-    h('div', { class: 'ap-bar-head' }, h('span', { class: 'ap-badge' }, h('span', { class: 'ap-spark', 'aria-hidden': 'true' }), 'Autopilot'),
-      h('span', { class: 'small muted' }, 'Opening a statement moves it to In review. On-device AI sorts the entries and flags what needs a look.')),
-    h('div', { class: 'ap-items' }, items));
-}
-function remindDialog(books, month) {
-  const to = books.filter(b => b.contactEmail), missing = books.length - to.length;
-  const subject = `Bank statement for ${monthLabel(month)}`;
-  const body = `Hello,\n\nCould you please send your bank statement for ${monthLabel(month)}? A PDF or Excel download from your bank's website is perfect.\n\nThank you.`;
-  const text = h('textarea', { id: 'rm-msg', class: 'input', rows: 7 }, body);
-  const subj = h('input', { id: 'rm-subj', class: 'input', value: subject, maxlength: 200 });
-  const mail = () => 'mailto:?bcc=' + encodeURIComponent(to.map(b => b.contactEmail).join(',')) + '&subject=' + encodeURIComponent(subj.value) + '&body=' + encodeURIComponent(text.value);
-  dialog(`Remind ${books.length} ${books.length === 1 ? 'client' : 'clients'}`, h('div', { class: 'form' },
-    h('p', { class: 'small muted' }, `Drafted for you. Recipients go in BCC so clients don't see each other.${missing ? ` ${missing} ${missing === 1 ? 'has' : 'have'} no contact email and ${missing === 1 ? 'is' : 'are'} left out.` : ''}`),
-    h('div', { class: 'chips' }, to.map(b => h('span', { class: 'chip' }, b.name))),
-    field('Subject', subj),
-    field('Message', text)), close => [
-    h('button', { class: 'btn ghost', onclick: () => navigator.clipboard.writeText(text.value).then(() => toast('Message copied.'), () => toast('Could not copy.', true)) }, 'Copy message'),
-    to.length ? h('a', { class: 'btn primary', href: '#', onclick: e => { e.preventDefault(); location.href = mail(); close(); } }, 'Open in email app') : null]);
+        info.permissions['invoices.import'] ? h('button', { class: 'btn', onclick: () => importDialog(info) }, 'Import invoices') : null,
+        info.permissions['books.create'] ? h('button', { class: 'btn primary', onclick: () => addBookDialog(info) }, `Add ${n.one}`) : null)),
+    data.books.length && !info.workspace.remindersOn && info.permissions['workspace.update'] ? h('div', { class: 'banner' }, h('span', { class: 'pill' }, 'Tip'), 'Automatic reminders are off. Turn them on and customers get their statement before and after each due date.', h('a', { href: `#/w/${wid}/settings` }, 'Turn on')) : null,
+    h('div', null, statBar, ageing),
+    h('div', { class: 'row' }, h('input', { class: 'input', type: 'search', placeholder: `Search ${n.many} or staff`, 'aria-label': 'Search', style: 'max-width:340px', oninput: e => { search = e.target.value.trim().toLowerCase(); render(); } }),
+      h('button', { class: 'btn sm ghost', onclick: () => { filter = filter === 'noemail' ? 'all' : 'noemail'; render(); } }, 'Missing email')),
+    h('div', { class: 'tbl-wrap' }, h('table', { class: 'board' }, h('thead', null, h('tr', null, h('th', null, n.One), h('th', { class: 'r' }, 'Outstanding'), h('th', { class: 'r' }, 'Overdue'), h('th', null, 'Next step'), h('th', null, 'Assigned'))), tbody)));
 }
 function emptyBoard(info) {
-  const n = nouns(info.workspace);
-  if (info.permissions['books.create']) return [h('strong', null, `Add your first ${n.one}`), h('span', null, info.workspace.kind === 'firm' ? 'Each client gets a monthly status, assigned staff, notes and saved merchant rules.' : 'Add the bank account you want to review each month.'), h('button', { class: 'btn primary', onclick: () => addBookDialog(info) }, `Add ${n.one}`)];
-  return [h('strong', null, `No ${n.many} assigned to you yet`), h('span', null, 'Ask an admin to assign you.')];
-}
-function statusSelect(wid, b, month) {
-  const sel = h('select', { class: 'status-sel', 'aria-label': 'Status for ' + b.name, onchange: async () => {
-    const prev = b.status; sel.disabled = true;
-    try { await api('PUT', `/api/w/${wid}/books/${b.id}/months/${month}`, { status: sel.value }); b.status = sel.value; b.statusUpdatedAt = Date.now(); toast(`${b.name}: ${STATUS[sel.value]}`); route(); }
-    catch (e) { sel.value = prev; toast(e.message, true); } finally { sel.disabled = false; }
-  } }, Object.entries(STATUS).map(([k, v]) => h('option', { value: k, selected: k === b.status }, v)));
-  return sel;
+  if (info.permissions['invoices.import']) return [h('strong', null, 'Bring in your unpaid invoices'),
+    h('span', null, 'Export Bills Receivable from Tally, or any Excel sheet with customer, invoice number, date and amount. Each customer gets a statement link and reminders.'),
+    h('div', { class: 'row', style: 'justify-content:center' }, h('button', { class: 'btn primary', onclick: () => importDialog(info) }, 'Import invoices'), h('button', { class: 'btn', onclick: () => addBookDialog(info) }, 'Add a customer'))];
+  return [h('strong', null, 'No customers assigned to you yet'), h('span', null, 'Ask an admin to assign you.')];
 }
 function bookForm(b = {}) {
   const f = { name: input('b-name', { value: b.name || '', required: true, maxlength: 120 }), email: input('b-email', { type: 'email', value: b.contactEmail || '' }), phone: input('b-phone', { value: b.contactPhone || '', inputmode: 'tel' }), notes: h('textarea', { id: 'b-notes', class: 'input', maxlength: 4000 }, b.notes || '') };
-  return { f, node: h('div', { class: 'form' }, field('Name', f.name), h('div', { class: 'grid2' }, field('Contact email', f.email), field('Contact phone', f.phone)), field('Notes', f.notes, 'Private to your team. Do not paste statement details here.')), values: () => ({ name: f.name.value, contactEmail: f.email.value, contactPhone: f.phone.value, notes: f.notes.value }) };
+  return { f, node: h('div', { class: 'form' }, field('Name', f.name), h('div', { class: 'grid2' }, field('Accounts email', f.email, 'Statements and reminders go here.'), field('Phone', f.phone)), field('Notes', f.notes, 'Private to your team.')), values: () => ({ name: f.name.value, contactEmail: f.email.value, contactPhone: f.phone.value, notes: f.notes.value }) };
 }
 function addBookDialog(info) {
-  const n = nouns(info.workspace), form = bookForm(), err = errBox();
+  const n = nouns(), form = bookForm(), err = errBox();
   dialog(`Add ${n.one}`, h('div', { class: 'form' }, err, form.node), close => {
     const save = h('button', { class: 'btn primary' }, 'Add');
     save.addEventListener('click', busy(save, async () => {
@@ -484,47 +449,249 @@ function addBookDialog(info) {
   });
 }
 
-/* ================================================================ book detail */
+/* ================================================================ import from Tally / Excel */
+// The file is read here in the browser; only the parsed rows are sent.
+const HEAD = {
+  customer: ["party's name", 'party name', 'party', 'customer', 'customer name', 'client', 'client name', 'buyer', 'name', 'ledger', 'ledger name', 'debtor', 'account name'],
+  number: ['ref. no.', 'ref. no', 'ref no', 'ref no.', 'reference', 'invoice', 'invoice no', 'invoice no.', 'invoice number', 'inv no', 'inv. no.', 'bill no', 'bill no.', 'bill number', 'vch no.', 'vch no', 'voucher no', 'voucher no.', 'doc no', 'document no', 'number'],
+  issuedOn: ['date', 'invoice date', 'bill date', 'inv date', 'voucher date', 'vch date', 'doc date'],
+  dueOn: ['due on', 'due date', 'due', 'due by', 'payment due'],
+  amount: ['amount', 'invoice amount', 'bill amount', 'opening amount', 'total', 'invoice value', 'invoice total', 'value', 'gross amount', 'net amount'],
+  outstanding: ['pending amount', 'pending', 'outstanding', 'outstanding amount', 'balance', 'balance due', 'amount due', 'due amount', 'pending amt', 'closing balance'],
+  email: ['email', 'e-mail', 'email id', 'email address', 'customer email'],
+  phone: ['phone', 'mobile', 'phone no', 'phone number', 'mobile no', 'contact no', 'contact number'],
+};
+const normHead = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').replace(/[:*]$/, '').trim();
+const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+const ymd = (y, m, d) => { const t = new Date(Date.UTC(y, m - 1, d)); return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d && y > 1990 && y < 2100 ? t.toISOString().slice(0, 10) : null; };
+const yr = s => { const y = +s; return s.length <= 2 ? 2000 + y : y; };
+function toDay(v) {
+  if (v instanceof Date && !isNaN(v)) { const t = new Date(v.getTime() + 60e3); return ymd(t.getFullYear(), t.getMonth() + 1, t.getDate()); }
+  if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5).toISOString().slice(0, 10);
+  const s = String(v ?? '').trim(); let m;
+  if ((m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))) return ymd(+m[1], +m[2], +m[3]);
+  if ((m = s.match(/^(\d{1,2})[-/. ](\d{1,2})[-/. ](\d{2}|\d{4})$/))) return ymd(yr(m[3]), +m[2], +m[1]);
+  if ((m = s.match(/^(\d{1,2})[-/ ]([A-Za-z]{3})[A-Za-z]*[-/ ,]+(\d{2}|\d{4})$/))) return MON[m[2].toLowerCase()] ? ymd(yr(m[3]), MON[m[2].toLowerCase()], +m[1]) : null;
+  return null;
+}
+// ₹ amounts in paise. Credit balances (Cr, minus, brackets) come back negative.
+function toPaise(v) {
+  if (typeof v === 'number') return Number.isFinite(v) ? Math.round(v * 100) : null;
+  const s = String(v ?? '').trim(); if (!s) return null;
+  const neg = /cr\.?$/i.test(s) || /^-|^\(.*\)$/.test(s);
+  const num = parseFloat(s.replace(/[₹,\s()]|rs\.?|inr|dr\.?$|cr\.?$/gi, '').replace(/^-/, ''));
+  return Number.isFinite(num) ? Math.round(num * 100) * (neg ? -1 : 1) : null;
+}
+const addDays = (d, n) => new Date(Date.parse(d) + n * 864e5).toISOString().slice(0, 10);
+function parseSheet(grid) {
+  let hi = -1, cols = {};
+  for (let i = 0; i < Math.min(grid.length, 40) && hi < 0; i++) {
+    const c = {};
+    (grid[i] || []).forEach((cell, j) => { const k = normHead(cell); for (const [f, names] of Object.entries(HEAD)) if (c[f] === undefined && names.includes(k)) c[f] = j; });
+    if (c.customer !== undefined && (c.amount !== undefined || c.outstanding !== undefined) && Object.keys(c).length >= 3) { hi = i; cols = c; }
+  }
+  if (hi < 0) return { error: 'Could not find the header row. The sheet needs columns for the customer, invoice number, date and amount.' };
+  const rows = [], skipped = [], get = (r, f) => cols[f] === undefined ? undefined : r[cols[f]];
+  let lastCustomer = '';
+  for (let i = hi + 1; i < grid.length; i++) {
+    const r = grid[i] || [];
+    if (!r.some(c => String(c ?? '').trim())) continue;
+    const customer = String(get(r, 'customer') ?? '').trim() || lastCustomer; // Tally groups bills under the party name
+    if (/^(grand |sub ?)?total\b/i.test(customer) || /^(grand |sub ?)?total\b/i.test(String(r[0] ?? '').trim())) continue;
+    lastCustomer = customer;
+    const number = String(get(r, 'number') ?? '').trim();
+    const issuedOn = toDay(get(r, 'issuedOn')) || toDay(get(r, 'dueOn'));
+    const dueOn = toDay(get(r, 'dueOn')) || (issuedOn && addDays(issuedOn, 30));
+    const amt = toPaise(get(r, 'amount')), out = toPaise(get(r, 'outstanding'));
+    const why = !customer ? 'no customer' : !number ? 'no invoice number' : !issuedOn ? 'no date' : (amt ?? out) == null ? 'no amount' : (out ?? amt) < 0 ? 'credit balance' : null;
+    if (why) { skipped.push({ line: i + 1, why }); continue; }
+    const row = { customer: customer.slice(0, 120), number: number.slice(0, 60), issuedOn, dueOn, amount: Math.max(amt ?? 0, out ?? 0) };
+    if (out != null) row.outstanding = out;
+    if (!row.amount) { skipped.push({ line: i + 1, why: 'zero amount' }); continue; }
+    const em = String(get(r, 'email') ?? '').trim(); if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) row.email = em.slice(0, 254);
+    const ph = String(get(r, 'phone') ?? '').trim(); if (ph) row.phone = ph.slice(0, 30);
+    rows.push(row);
+  }
+  return { rows, skipped, noDue: cols.dueOn === undefined, cols };
+}
+let xlsxLoad;
+const loadXlsx = () => xlsxLoad ||= new Promise((ok, bad) => { if (window.XLSX) return ok(); document.head.append(h('script', { src: '/vendor/xlsx.full.min.js', onload: ok, onerror: () => { xlsxLoad = null; bad(new Error('Could not load the spreadsheet reader.')); } })); });
+const SAMPLE = 'Customer,Email,Invoice No,Invoice Date,Due Date,Amount,Outstanding\nSharma Traders,accounts@sharmatraders.example,INV-1041,01-09-2026,01-10-2026,"1,18,000",118000\nSharma Traders,accounts@sharmatraders.example,INV-1077,20-09-2026,20-10-2026,54000,24000\nNova Retail LLP,,INV-1102,05-10-2026,04-11-2026,86500,86500\n';
+function importDialog(info) {
+  const wid = info.workspace.id, err = errBox(), preview = h('div', { class: 'stack' });
+  let parsed = null;
+  const file = h('input', { id: 'imp-file', type: 'file', class: 'input', accept: '.xlsx,.xls,.csv' });
+  const close_ = h('input', { type: 'checkbox', id: 'imp-close' });
+  const go_ = h('button', { class: 'btn primary', disabled: true }, 'Import');
+  file.addEventListener('change', async () => {
+    err.hidden = true; preview.replaceChildren(); go_.disabled = true; parsed = null;
+    const f = file.files[0]; if (!f) return;
+    try {
+      await loadXlsx();
+      const wb = XLSX.read(await f.arrayBuffer(), { cellDates: true });
+      const grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
+      const p = parseSheet(grid);
+      if (p.error) return showErr(err, new Error(p.error));
+      if (!p.rows.length) return showErr(err, new Error(`No invoices found.${p.skipped.length ? ` ${p.skipped.length} rows were skipped (${p.skipped[0].why}).` : ''}`));
+      if (p.rows.length > 5000) return showErr(err, new Error('That file has more than 5,000 invoices. Split it into smaller files.'));
+      parsed = p;
+      const customers = new Set(p.rows.map(r => r.customer.toLowerCase())), have = new Set((G.books?.wid === wid ? G.books.list : []).map(b => b.name.toLowerCase()));
+      const fresh = [...customers].filter(c => !have.has(c)).length;
+      const due = p.rows.reduce((s, r) => s + (r.outstanding ?? r.amount), 0);
+      preview.append(
+        h('div', { class: 'okmsg' }, `${p.rows.length} invoices for ${customers.size} customers (${fresh} new), ${rs(due)} outstanding.`),
+        p.noDue ? h('p', { class: 'small muted', style: 'margin:0' }, 'There is no due-date column, so each invoice is due 30 days after its date.') : null,
+        p.skipped.length ? h('p', { class: 'small muted', style: 'margin:0' }, `Skipped ${p.skipped.length} rows: ` + p.skipped.slice(0, 4).map(s => `line ${s.line} (${s.why})`).join(', ') + (p.skipped.length > 4 ? '…' : '')) : null,
+        h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['Customer', 'Invoice', 'Date', 'Due', 'Outstanding'].map(x => h('th', null, x)))),
+          h('tbody', null, p.rows.slice(0, 6).map(r => h('tr', null, h('td', null, r.customer), h('td', null, r.number), h('td', { class: 'small' }, dayLabel(r.issuedOn)), h('td', { class: 'small' }, dayLabel(r.dueOn)), h('td', { class: 'num r' }, rs(r.outstanding ?? r.amount))))))));
+      go_.disabled = false;
+    } catch (e) { showErr(err, e); }
+  });
+  dialog('Import invoices', h('div', { class: 'form' },
+    h('p', { class: 'small muted', style: 'margin:0' }, 'In Tally: Display More Reports → Statements of Accounts → Outstandings → Receivables, then Export as Excel. Or use any sheet with customer, invoice number, date and amount columns (due date, outstanding and email are optional). Importing again updates what changed.'),
+    err, field('Excel or CSV file', file), preview,
+    h('label', { class: 'row small', for: 'imp-close' }, close_, 'This file is my full list of unpaid invoices: mark anything not in it as paid'),
+    h('a', { href: '#', class: 'small', onclick: e => { e.preventDefault(); download('statement-desk-sample.csv', SAMPLE, 'text/csv'); } }, 'Download a sample file')), close => {
+    go_.addEventListener('click', busy(go_, async () => {
+      err.hidden = true;
+      try {
+        const r = await api('POST', `/api/w/${wid}/import`, { rows: parsed.rows, closeMissing: close_.checked });
+        close(); G.wsCache.delete(wid);
+        toast(`Imported: ${r.added} new invoices, ${r.updated} updated${r.customers ? `, ${r.customers} new customers` : ''}${r.closed ? `, ${r.closed} marked paid` : ''}.`); route();
+      } catch (e) { showErr(err, e); if (e.code === 'plan_limit') err.append(' ', h('a', { href: `#/w/${wid}/billing`, onclick: close }, 'See plans')); }
+    }));
+    return [h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), go_];
+  });
+}
+
+/* ================================================================ customer */
+const rupeeInput = (id, attrs = {}) => input(id, { inputmode: 'decimal', placeholder: '0.00', autocomplete: 'off', ...attrs });
+const parseRupees = s => { const p = toPaise(s); if (!p || p <= 0) throw new Error('Enter an amount above zero.'); return p; };
+const todayIST = () => new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
 async function pageBook(info, bid) {
-  const wid = info.workspace.id, n = nouns(info.workspace);
-  const { book, canEdit, lastOpened } = await api('GET', `/api/w/${wid}/books/${bid}`);
+  const wid = info.workspace.id, n = nouns(), base = `/api/w/${wid}/books/${bid}`;
+  const d = await api('GET', base), { book, canEdit } = d;
+  const open = d.invoices.filter(i => i.balance > 0), total = open.reduce((s, i) => s + i.balance, 0), overdue = open.filter(i => i.daysLate > 0).reduce((s, i) => s + i.balance, 0);
+  const act = (label, fn, cls = 'btn') => { const b = h('button', { class: cls }, label); b.addEventListener('click', busy(b, async () => { try { await fn(); } catch (e) { toast(e.message, true); } })); return b; };
+
+  // invoices
+  const invRows = d.invoices.map(i => h('tr', { class: i.balance ? '' : 'paid' },
+    h('td', { class: 'num' }, i.number), h('td', { class: 'small' }, dayLabel(i.issuedOn)), h('td', { class: 'small' }, dayLabel(i.dueOn)),
+    h('td', { class: 'num r' }, rs(i.amount)), h('td', { class: 'num r' }, i.balance ? rs(i.balance) : '–'),
+    h('td', null, !i.balance ? h('span', { class: 'pill good' }, 'Paid') : i.daysLate > 0 ? h('span', { class: 'pill bad' }, lateText(i.daysLate)) : h('span', { class: 'tiny faint' }, lateText(i.daysLate))),
+    h('td', { class: 'r' }, canEdit ? h('button', { class: 'btn sm ghost', 'aria-label': 'Delete invoice ' + i.number, title: 'Delete invoice', onclick: () => dialog(`Delete invoice ${i.number}?`, h('p', null, 'Its payments are removed too. If it came from an import, importing again brings it back.'), close => {
+      const b = act('Delete', async () => { await api('DELETE', `${base}/invoices/${i.id}`); close(); toast('Invoice deleted.'); route(); }, 'btn danger');
+      return [h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), b];
+    }) }, '×') : null)));
+  const invoices = h('section', { class: 'panel stack' },
+    h('div', { class: 'spread' }, h('h2', null, 'Invoices'), canEdit ? h('button', { class: 'btn sm', onclick: () => addInvoiceDialog(base) }, 'Add invoice') : null),
+    d.invoices.length ? h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Invoice'), h('th', null, 'Date'), h('th', null, 'Due'), h('th', { class: 'r' }, 'Amount'), h('th', { class: 'r' }, 'Balance'), h('th', null, 'Status'), h('th', null, ''))), h('tbody', null, invRows)))
+      : h('p', { class: 'muted small', style: 'margin:0' }, 'No invoices yet. Add one, or import them from Tally or Excel.'));
+
+  // follow-ups
+  let kind = 'note';
+  const text = h('textarea', { id: 'fu-text', class: 'input', rows: 2, maxlength: 2000, placeholder: 'Spoke to their accountant; cheque goes out Friday.' });
+  const when = input('fu-date', { type: 'date', min: d.today, value: addDays(d.today, 7) });
+  const whenField = field('Promised to pay by', when); whenField.hidden = true;
+  const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Kind of follow-up' }, [['note', 'Note'], ['call', 'Call'], ['promise', 'Promise to pay']].map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(v === kind), 'data-v': v }, l)));
+  seg.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; kind = b.dataset.v; [...seg.children].forEach(x => x.setAttribute('aria-pressed', String(x === b))); whenField.hidden = kind !== 'promise'; });
+  const addFu = act('Add to log', async () => { await api('POST', `${base}/activities`, { kind, text: text.value, ...(kind === 'promise' ? { promiseOn: when.value } : {}) }); toast(kind === 'promise' ? 'Promise saved. Reminders wait until that date.' : 'Added.'); route(); }, 'btn primary sm');
+  const KIND = { note: 'Note', call: 'Call', promise: 'Promise', reminder: 'Email', payment: 'Payment' };
+  const followups = h('section', { class: 'panel stack' }, h('h2', null, 'Follow-ups'),
+    book.promiseOn ? h('div', { class: 'row' }, h('span', { class: book.promiseOn >= d.today ? 'pill good' : 'pill bad' }, (book.promiseOn >= d.today ? 'Promised by ' : 'Promise missed: ') + dayLabel(book.promiseOn)), book.promiseNote ? h('span', { class: 'small muted' }, book.promiseNote) : null,
+      canEdit ? act('Clear', async () => { await api('DELETE', `${base}/promise`); route(); }, 'btn sm ghost') : null) : null,
+    canEdit ? h('div', { class: 'form' }, seg, field('What happened', text), whenField, h('div', null, addFu)) : null,
+    d.activities.length ? h('ul', { class: 'log' }, d.activities.map(a => h('li', null, h('span', { class: 'pill' + (a.kind === 'payment' ? ' good' : a.kind === 'promise' ? ' warn' : '') }, KIND[a.kind] || a.kind),
+      h('div', null, h('div', null, a.text), h('div', { class: 'tiny faint' }, `${a.by || 'Someone'} · ${fmtDate(a.at)}`))))) : h('p', { class: 'small muted', style: 'margin:0' }, 'Nothing logged yet.'));
+
+  // payments
+  const payments = d.payments.length ? h('section', { class: 'panel stack' }, h('h2', null, 'Payments'), h('div', { class: 'tbl-wrap' }, h('table', null,
+    h('thead', null, h('tr', null, h('th', null, 'Date'), h('th', null, 'Invoice'), h('th', { class: 'r' }, 'Amount'), h('th', null, 'Note'), h('th', null, ''))),
+    h('tbody', null, d.payments.map(p => h('tr', null, h('td', { class: 'small' }, dayLabel(p.paidOn)), h('td', { class: 'num' }, p.invoice), h('td', { class: 'num r' }, rs(p.amount)), h('td', { class: 'small muted' }, p.note, p.by ? h('span', { class: 'tiny faint' }, ` · ${p.by}`) : null),
+      h('td', { class: 'r' }, canEdit ? act('Undo', async () => { await api('DELETE', `${base}/payments/${p.id}`); toast('Payment removed.'); route(); }, 'btn sm ghost') : null))))))) : null;
+
+  // statement link
+  const linkBox = input('st-link', { value: d.statementUrl, readonly: true });
+  const statement = h('section', { class: 'panel stack' }, h('h2', null, 'Statement link'),
+    h('p', { class: 'small muted', style: 'margin:0' }, 'The customer opens this without signing in: their unpaid invoices, the total, and a UPI button if you added your UPI ID in Settings. Every reminder email includes it.'),
+    h('div', { class: 'row' }, linkBox,
+      h('button', { class: 'btn sm', onclick: () => navigator.clipboard.writeText(linkBox.value).then(() => toast('Link copied.'), () => toast('Could not copy.', true)) }, 'Copy'),
+      h('a', { class: 'btn sm ghost', href: d.statementUrl, target: '_blank', rel: 'noopener' }, 'Open'),
+      canEdit ? act('New link', async () => { const r = await api('POST', `${base}/link`, {}); linkBox.value = r.statementUrl; toast('New link made. The old one no longer works.'); }, 'btn sm ghost') : null));
+
+  // details, reminders, assignment
   const form = bookForm(book), err = errBox();
   Object.values(form.f).forEach(el => { el.disabled = !canEdit; });
+  const paused = h('input', { type: 'checkbox', id: 'b-paused', checked: book.remindersPaused, disabled: !canEdit });
   const saveBtn = h('button', { class: 'btn primary', hidden: !canEdit }, 'Save details');
-  saveBtn.addEventListener('click', busy(saveBtn, async () => { err.hidden = true; try { await api('PATCH', `/api/w/${wid}/books/${bid}`, form.values()); toast('Saved.'); } catch (e) { showErr(err, e); } }));
-
+  saveBtn.addEventListener('click', busy(saveBtn, async () => { err.hidden = true; try { await api('PATCH', base, { ...form.values(), remindersPaused: paused.checked }); toast('Saved.'); route(); } catch (e) { showErr(err, e); } }));
   let assignPanel = null;
-  // Firms always assign; a personal workspace needs it as soon as someone else joins.
   const members = info.permissions['books.assign'] ? (await api('GET', `/api/w/${wid}/members`)).members : [];
-  if (members.length && (info.workspace.kind === 'firm' || members.length > 1)) {
+  if (members.length > 1) {
     const chosen = new Set(book.assignees.map(a => a.id));
     const boxes = members.map(m => h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: chosen.has(m.id), onchange: e => { e.target.checked ? chosen.add(m.id) : chosen.delete(m.id); } }), `${m.name} · ${ROLE_LABEL[m.role]}`));
-    const ab = h('button', { class: 'btn sm' }, 'Save assignment');
-    ab.addEventListener('click', busy(ab, async () => { try { await api('PUT', `/api/w/${wid}/books/${bid}/assignees`, { userIds: [...chosen] }); toast('Assignment saved.'); } catch (e) { toast(e.message, true); } }));
-    assignPanel = h('section', { class: 'panel stack' }, h('div', null, h('h2', null, 'Assigned staff'), h('p', { class: 'small muted' }, `Staff and viewers only see ${nouns(info.workspace).many} assigned to them. Owners and admins see everything.`)), h('div', { class: 'stack', style: 'gap:6px' }, boxes), h('div', null, ab));
+    const ab = act('Save assignment', async () => { await api('PUT', `${base}/assignees`, { userIds: [...chosen] }); toast('Assignment saved.'); }, 'btn sm');
+    assignPanel = h('section', { class: 'panel stack' }, h('div', null, h('h2', null, 'Who follows up'), h('p', { class: 'small muted' }, `Staff and viewers only see ${n.many} assigned to them. Owners and admins see everything.`)), h('div', { class: 'stack', style: 'gap:6px' }, boxes), h('div', null, ab));
   }
-  const months = [];
-  for (let i = 0; i < 6; i++) months.push(shiftMonth(thisMonth(), -i));
-  const byMonth = Object.fromEntries(book.months.map(m => [m.month, m]));
-  const history = h('table', null, h('thead', null, h('tr', null, h('th', null, 'Month'), h('th', null, 'Status'), h('th', null, 'Updated'))),
-    h('tbody', null, months.map(m => { const r = byMonth[m]; const b = { id: bid, name: book.name, status: r?.status || 'awaiting' };
-      return h('tr', null, h('td', { class: 'num' }, monthLabel(m)), h('td', null, info.permissions['months.update'] ? statusSelect(wid, b, m) : h('span', null, h('span', { class: 'dot st-' + b.status }), STATUS[b.status])), h('td', { class: 'small muted' }, r ? fmtDay(r.updated_at) : '–')); })));
-
-  const archive = info.permissions['books.archive'] ? h('button', { class: 'btn danger sm', onclick: () => dialog(`Archive ${book.name}?`, h('p', null, `It disappears from the board and frees a ${n.one} slot on your plan. Saved rules are kept.`), close => {
-    const b = h('button', { class: 'btn danger' }, 'Archive');
-    b.addEventListener('click', busy(b, async () => { await api('POST', `/api/w/${wid}/books/${bid}/archive`, {}); close(); G.wsCache.delete(wid); toast('Archived.'); go('/w/' + wid); }));
+  const archive = info.permissions['books.archive'] ? h('button', { class: 'btn danger sm', onclick: () => dialog(`Archive ${book.name}?`, h('p', null, `They disappear from the list, get no more reminders, and free a ${n.one} slot on your plan.`), close => {
+    const b = act('Archive', async () => { await api('POST', `${base}/archive`, {}); close(); G.wsCache.delete(wid); toast('Archived.'); go('/w/' + wid); }, 'btn danger');
     return [h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), b];
   }) }, 'Archive') : null;
 
+  const remind = canEdit && total && book.contactEmail ? act('Email statement now', async () => { await api('POST', `${base}/remind`, {}); toast(`Statement sent to ${book.contactEmail}.`); route(); }) : null;
+  const pay = canEdit && total ? h('button', { class: 'btn primary', onclick: () => paymentDialog(base, open, total) }, 'Record payment') : null;
+  const oldest = open.reduce((m, i) => Math.max(m, i.daysLate), 0);
   return h('div', { class: 'stack' },
-    h('div', { class: 'page-head' }, h('div', null, h('a', { href: '#/w/' + wid, class: 'small' }, '← All ' + n.many), h('h1', null, book.name)),
-      h('a', { class: 'btn primary', href: `/explorer.html?w=${wid}&b=${bid}` }, 'Open statement explorer')),
-    h('div', { class: 'note' }, 'The explorer reads statements in your browser. Nothing from the statement is uploaded; only merchant rules you save are stored with this ' + n.one + '.'),
-    lastOpened && !lastOpened.mine ? h('div', { class: 'panel stack', style: 'gap:6px' }, h('strong', null, 'Statement opened by ' + lastOpened.by),
-      h('p', { class: 'muted', style: 'margin:0' }, openedText(lastOpened))) : null,
-    h('div', { class: 'grid2' },
-      h('section', { class: 'panel stack' }, h('h2', null, 'Details'), err, form.node, h('div', { class: 'row' }, saveBtn, archive)),
-      h('div', { class: 'stack' }, h('section', { class: 'panel stack' }, h('h2', null, 'Monthly status'), h('div', { class: 'tbl-wrap' }, history)), assignPanel)));
+    h('div', { class: 'page-head' }, h('div', null, h('a', { href: '#/w/' + wid, class: 'small' }, '← All ' + n.many), h('h1', null, book.name), book.contactEmail ? h('div', { class: 'small muted' }, book.contactEmail) : null), h('div', { class: 'row' }, remind, pay)),
+    canEdit && total && !book.contactEmail ? h('div', { class: 'note' }, 'Add their accounts email below so statements and reminders can be sent.') : null,
+    h('div', { class: 'statbar static' },
+      h('div', null, h('span', { class: 'small muted' }, 'Outstanding'), h('span', { class: 'v' }, rs(total)), h('span', { class: 'tiny faint' }, `${open.length} open invoice${open.length === 1 ? '' : 's'}`)),
+      h('div', null, h('span', { class: 'small muted' }, 'Overdue'), h('span', { class: 'v' + (overdue ? ' late' : '') }, rs(overdue)), h('span', { class: 'tiny faint' }, oldest ? `oldest ${oldest} days` : 'nothing late')),
+      h('div', null, h('span', { class: 'small muted' }, 'Last reminder'), h('span', { class: 'v sm' }, book.lastRemindedOn ? dayLabel(book.lastRemindedOn) : '–'), h('span', { class: 'tiny faint' }, book.remindersPaused ? 'paused for this customer' : info.workspace.remindersOn ? 'automatic reminders on' : 'automatic reminders off')),
+      h('div', null, h('span', { class: 'small muted' }, 'Promise'), h('span', { class: 'v sm' }, book.promiseOn ? dayLabel(book.promiseOn) : '–'), h('span', { class: 'tiny faint' }, book.promiseOn ? (book.promiseOn >= d.today ? 'reminders wait until then' : 'missed') : 'none'))),
+    invoices,
+    h('div', { class: 'grid2' }, h('div', { class: 'stack' }, followups, payments), h('div', { class: 'stack' }, statement,
+      h('section', { class: 'panel stack' }, h('h2', null, 'Details'), err, form.node, h('label', { class: 'row small', for: 'b-paused' }, paused, 'Pause automatic reminders for this customer'), h('div', { class: 'row' }, saveBtn, archive)),
+      assignPanel)));
+}
+function addInvoiceDialog(base) {
+  const num = input('in-num', { maxlength: 60, required: true }), on = input('in-date', { type: 'date', value: todayIST() }), due = input('in-due', { type: 'date', value: addDays(todayIST(), 30) }), amt = rupeeInput('in-amt'), err = errBox();
+  dialog('Add invoice', h('div', { class: 'form' }, err, h('div', { class: 'grid2' }, field('Invoice number', num), field('Amount (₹)', amt)), h('div', { class: 'grid2' }, field('Invoice date', on), field('Due date', due))), close => {
+    const b = h('button', { class: 'btn primary' }, 'Add');
+    b.addEventListener('click', busy(b, async () => { try { await api('POST', `${base}/invoices`, { number: num.value, issuedOn: on.value, dueOn: due.value, amount: parseRupees(amt.value) }); close(); toast('Invoice added.'); route(); } catch (e) { showErr(err, e); } }));
+    return [h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), b];
+  });
+}
+function paymentDialog(base, open, total) {
+  const amt = rupeeInput('pay-amt', { value: (total / 100).toFixed(2) }), on = input('pay-date', { type: 'date', value: todayIST(), max: todayIST() }), note = input('pay-note', { maxlength: 200, placeholder: 'UTR, cheque number…' }), err = errBox();
+  const inv = h('select', { id: 'pay-inv', class: 'input' }, h('option', { value: '' }, 'Oldest invoices first'), open.map(i => h('option', { value: i.id }, `${i.number} · ${rs(i.balance)} due`)));
+  inv.addEventListener('change', () => { const i = open.find(x => x.id === inv.value); amt.value = ((i ? i.balance : total) / 100).toFixed(2); });
+  dialog('Record payment', h('div', { class: 'form' }, err, h('div', { class: 'grid2' }, field('Amount (₹)', amt), field('Received on', on)), field('Apply to', inv), field('Reference', note)), close => {
+    const b = h('button', { class: 'btn primary' }, 'Record');
+    b.addEventListener('click', busy(b, async () => { try { await api('POST', `${base}/payments`, { amount: parseRupees(amt.value), paidOn: on.value, note: note.value || undefined, invoiceId: inv.value || undefined }); close(); toast('Payment recorded.'); route(); } catch (e) { showErr(err, e); } }));
+    return [h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), b];
+  });
+}
+
+/* ================================================================ public statement (customer view) */
+async function pageStatement(token) {
+  let s;
+  try { s = await api('GET', '/api/public/statement/' + encodeURIComponent(token || '')); }
+  catch (e) { return authFrame(h('h1', null, 'Link not valid'), h('p', { class: 'muted' }, e.message)); }
+  document.title = `Statement from ${s.company}`;
+  root.replaceChildren(h('div', { class: 'stmt' }, h('div', { class: 'stmt-in' },
+    h('div', { class: 'spread' }, h('span', { class: 'eyebrow' }, 'Statement of account'), h('button', { class: 'btn sm ghost no-print', onclick: () => print() }, 'Print or save PDF')),
+    h('h1', null, s.company), h('p', { class: 'muted', style: 'margin:0' }, `For ${s.customer} · as on ${dayLabel(s.today)}`),
+    s.lines.length ? h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Invoice'), h('th', null, 'Date'), h('th', null, 'Due'), h('th', { class: 'r' }, 'Balance'), h('th', null, ''))),
+      h('tbody', null, s.lines.map(l => h('tr', null, h('td', { class: 'num' }, l.number), h('td', { class: 'small' }, dayLabel(l.issuedOn)), h('td', { class: 'small' }, dayLabel(l.dueOn)), h('td', { class: 'num r' }, rs(l.balance)), h('td', null, l.daysLate > 0 ? h('span', { class: 'pill bad' }, lateText(l.daysLate)) : h('span', { class: 'tiny faint' }, lateText(l.daysLate)))))),
+      h('tfoot', null, h('tr', null, h('td', null, h('b', null, 'Total outstanding')), h('td', null), h('td', null), h('td', { class: 'num r' }, h('b', null, rs(s.total))), h('td', null)))))
+      : h('div', { class: 'okmsg' }, 'Nothing is outstanding. Thank you!'),
+    s.upi ? h('div', { class: 'panel stmt-pay' }, s.qr ? h('img', { class: 'qr', alt: 'UPI QR code', width: 160, height: 160, src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s.qr) }) : null,
+      h('div', { class: 'stack', style: 'gap:8px' }, h('strong', null, `Pay ${rs(s.total)} by UPI`), h('span', { class: 'small muted' }, 'Scan with any UPI app, or tap the button on your phone. Then reply to the email with the reference number.'),
+        h('div', null, h('a', { class: 'btn primary', href: s.upi }, 'Pay with UPI app')))) : null,
+    s.udyam ? h('p', { class: 'small muted' }, `${s.company} is a registered micro or small enterprise (Udyam ${s.udyam}). Under the MSMED Act, 2006, payment is due within 45 days of acceptance, and buyers can deduct the expense for income tax only once it is paid (section 43B(h)).`) : null,
+    h('p', { class: 'small muted' }, 'Questions about this statement? ', s.contact ? ['Write to ', h('a', { href: 'mailto:' + s.contact }, s.contact), '.'] : 'Reply to the email it came with.'),
+    h('p', { class: 'tiny faint no-print' }, 'Sent with ', h('a', { href: '/' }, G.appName), ', receivables follow-up for Indian businesses.'))));
 }
 
 /* ================================================================ team */
@@ -602,7 +769,7 @@ async function pageBilling(info) {
     b.mode === 'dev' ? h('div', { class: 'banner' }, h('span', { class: 'pill warn' }, 'Test mode'), 'Payments are simulated because Razorpay keys are not configured. No money moves.') : null,
     b.mode === 'off' ? h('div', { class: 'banner' }, 'Payments are not set up yet. Contact support to upgrade.') : null,
     h('section', { class: 'panel stack' }, h('div', { class: 'spread' }, h('h2', null, `You are on ${b.plan.name}`), b.trialEndsAt ? h('span', { class: 'pill good' }, 'free trial') : b.status ? h('span', { class: 'pill' + (paid ? ' good' : ' warn') }, b.status) : null),
-      h('div', { class: 'grid2' }, meter(b.usage.books, b.plan.books, nouns(info.workspace).Many), meter(b.usage.seats, b.plan.seats, 'Seats (members + invitations)')),
+      h('div', { class: 'grid2' }, meter(b.usage.books, b.plan.books, nouns().Many), meter(b.usage.seats, b.plan.seats, 'Seats (members + invitations)')),
       b.trialEndsAt ? h('p', { class: 'small muted', style: 'margin:0' }, `${b.plan.name} is free until ${fmtDay(b.trialEndsAt * 1000)}. After that you move to Free unless you choose a plan. Nothing is deleted either way.`)
       : b.status === 'cancelled' && b.plan.id !== 'free' ? h('p', { class: 'small muted', style: 'margin:0' }, `Cancelled. You keep ${b.plan.name} until ${fmtDay(b.currentPeriodEnd * 1000)}, then move to Free.`)
         : b.currentPeriodEnd && paid ? h('p', { class: 'small muted', style: 'margin:0' }, `Current period ends ${fmtDay(b.currentPeriodEnd * 1000)}.`) : null, cancel ? h('div', null, cancel) : null,
@@ -635,7 +802,10 @@ async function checkout(wid, plan, billing) {
 
 /* ================================================================ activity */
 const ACTION_LABEL = { 'user.signup': 'Created account', 'user.login': 'Signed in', 'member.removed': 'Removed a member', 'member.left': 'Left workspace', 'member.role_changed': 'Changed a role', 'invite.sent': 'Sent an invitation', 'invite.accepted': 'Joined via invitation', 'invite.revoked': 'Withdrew an invitation',
-  'workspace.require_mfa': 'Changed the two-step requirement', 'book.created': 'Added a book', 'book.updated': 'Edited book details', 'book.archived': 'Archived a book', 'book.assigned': 'Changed assignment', 'book.month_status': 'Changed monthly status', 'book.rules_updated': 'Updated merchant rules', 'book.statement_opened': 'Opened a statement', 'book.export': 'Exported transactions',
+  'workspace.require_mfa': 'Changed the two-step requirement', 'book.created': 'Added a customer', 'book.updated': 'Edited customer details', 'book.archived': 'Archived a customer', 'book.assigned': 'Changed assignment',
+  'invoice.added': 'Added an invoice', 'invoice.deleted': 'Deleted an invoice', 'invoices.imported': 'Imported invoices', 'payment.recorded': 'Recorded a payment', 'payment.deleted': 'Removed a payment',
+  'book.note': 'Logged a note', 'book.call': 'Logged a call', 'book.promise': 'Logged a payment promise', 'book.promise_cleared': 'Cleared a promise', 'book.reminded': 'Emailed a statement', 'book.link_rotated': 'Replaced a statement link',
+  'workspace.collections_settings': 'Changed reminder or payment settings',
   'workspace.renamed': 'Renamed workspace', 'billing.checkout_started': 'Started checkout', 'billing.cancel_requested': 'Requested cancellation' };
 async function pageActivity(info) {
   const wid = info.workspace.id;
@@ -644,7 +814,7 @@ async function pageActivity(info) {
   const load = async () => {
     const { events } = await api('GET', `/api/w/${wid}/audit${before ? '?before=' + before : ''}`);
     tbody.append(...events.map(e => h('tr', null, h('td', { class: 'small num' }, fmtDate(e.at)), h('td', { class: 'small' }, e.by), h('td', null, ACTION_LABEL[e.action] || e.action,
-      e.meta?.status ? h('span', { class: 'tiny faint' }, ` → ${STATUS[e.meta.status] || e.meta.status} (${e.meta.month})`) : null, e.meta?.rows != null ? h('span', { class: 'tiny faint' }, ` · ${e.meta.rows} rows, ${e.meta.format}`) : null,
+      e.action === 'invoices.imported' && e.meta ? h('span', { class: 'tiny faint' }, ` · ${e.meta.added} new, ${e.meta.updated} updated${e.meta.closed ? `, ${e.meta.closed} marked paid` : ''}`) : null,
       e.meta?.to ? h('span', { class: 'tiny faint' }, ` → ${ROLE_LABEL[e.meta.to] || e.meta.to}`) : null), h('td', { class: 'tiny faint' }, e.ip || ''))));
     if (events.length) before = events[events.length - 1].id;
     more.hidden = events.length < 100;
@@ -662,7 +832,7 @@ async function pageSettings(info) {
   const save = h('button', { class: 'btn primary' }, 'Save');
   save.addEventListener('click', busy(save, async () => { try { await api('PATCH', `/api/w/${wid}`, { name: name.value }); G.wsCache.clear(); toast('Saved.'); route(); } catch (e) { toast(e.message, true); } }));
   const del = info.permissions['workspace.delete'] ? h('section', { class: 'panel stack' }, h('h2', null, 'Delete workspace'),
-    h('p', { class: 'small muted', style: 'margin:0' }, `Permanently deletes ${info.workspace.name}, its ${nouns(info.workspace).many}, rules, members and activity log. This cannot be undone.`),
+    h('p', { class: 'small muted', style: 'margin:0' }, `Permanently deletes ${info.workspace.name}, its customers, invoices, payments, members and activity log. This cannot be undone.`),
     h('div', null, h('button', { class: 'btn danger', onclick: () => {
       const pw = input('del-pw', { type: 'password', autocomplete: 'current-password' }), cn = input('del-name'), err = errBox();
       dialog('Delete workspace', h('div', { class: 'form' }, err, field(`Type “${info.workspace.name}” to confirm`, cn), field('Your password', pw)), close => {
@@ -687,8 +857,29 @@ async function pageSettings(info) {
         : 'Everyone here already uses two-step sign-in.'),
       G.me.user.mfa ? null : h('p', { class: 'small muted', style: 'margin:0' }, 'Turn it on for your own account first, on the ', h('a', { href: '#/account' }, 'Account'), ' page.'));
   }
+  const w = info.workspace;
+  const on = h('input', { type: 'checkbox', id: 'rem-on', checked: w.remindersOn });
+  const days = input('rem-days', { value: w.reminderDays.join(', '), placeholder: '-3, 1, 7, 15, 30' });
+  const reply = input('rem-reply', { type: 'email', value: w.replyTo, maxlength: 254, placeholder: 'accounts@yourcompany.in' });
+  const upi = input('rem-upi', { value: w.upiId, maxlength: 100, placeholder: 'yourcompany@okhdfcbank' });
+  const udyam = input('rem-udyam', { value: w.udyam, maxlength: 22, placeholder: 'UDYAM-MH-01-0001234' });
+  const err = errBox(), saveCol = h('button', { class: 'btn primary' }, 'Save');
+  saveCol.addEventListener('click', busy(saveCol, async () => {
+    err.hidden = true;
+    const list = days.value.split(/[\s,]+/).filter(Boolean).map(Number);
+    if (list.some(n => !Number.isInteger(n))) return showErr(err, new Error('Reminder days are whole numbers, like -3, 1, 7.'));
+    try { await api('PATCH', `/api/w/${wid}`, { remindersOn: on.checked, reminderDays: list, replyTo: reply.value, upiId: upi.value, udyam: udyam.value }); G.wsCache.clear(); toast('Saved.'); }
+    catch (e) { showErr(err, e); }
+  }));
+  const col = h('section', { class: 'panel stack' }, h('h2', null, 'Reminders and payments'), err,
+    h('label', { class: 'row', for: 'rem-on' }, on, 'Email statements to customers automatically'),
+    info.plan.id === 'free' ? h('p', { class: 'small muted', style: 'margin:0' }, 'Automatic reminders need Pro or Business. On Free you can still email a statement from each customer’s page. ', h('a', { href: `#/w/${wid}/billing` }, 'See plans')) : null,
+    field('Send on these days', days, 'Days from the due date: -3 is three days before, 7 is a week late. Sent between 9 am and 7 pm, at most once a day per customer.'),
+    h('div', { class: 'grid2' }, field('Reply-to email', reply, 'Customer replies go here.'), field('UPI ID', upi, 'Shown as a pay button and QR code on statements.')),
+    field('Udyam number (optional)', udyam, 'If you are a registered MSME, reminders mention the 45-day payment rule.'),
+    h('div', null, saveCol));
   return h('div', { class: 'stack' }, h('div', { class: 'page-head' }, h('h1', null, 'Workspace settings')),
-    h('section', { class: 'panel stack' }, field('Workspace name', name), h('div', null, save)), sec, del);
+    h('section', { class: 'panel stack' }, field('Workspace name', name), h('div', null, save)), col, sec, del);
 }
 
 /* ================================================================ account & security */
@@ -789,72 +980,73 @@ function pageHome() {
   const trial = trialText();
 
   const page = h('div', { class: 'lp' },
-    h('a', { class: 'lp-announce', href: '#/signup' }, trial ? `New workspaces get Pro free for ${trial}` : 'Statements are read on your device and never uploaded', h('span', { 'aria-hidden': 'true' }, ' →')),
+    h('a', { class: 'lp-announce', href: '#/signup' }, trial ? `New workspaces get Pro free for ${trial}` : 'Automatic payment reminders for Indian businesses', h('span', { 'aria-hidden': 'true' }, ' →')),
     lpNav([jump('features', 'Features'), jump('how', 'How it works'), jump('pricing', 'Pricing'), h('a', { href: '#/security' }, 'Security'), jump('faq', 'FAQ')]),
     h('main', null,
       h('section', { class: 'lp-hero' }, h('div', { class: 'lp-wrap lp-hero-in' },
         h('div', { class: 'lp-hero-copy' },
-          h('p', { class: 'lp-kicker' }, h('i', null), 'Bank statement review for CA firms'),
-          h('h1', null, 'Monthly statement review, ', h('em', null, 'on autopilot.')),
-          h('p', { class: 'lp-sub' }, 'On-device AI sorts every transaction, flags duplicates and unusual payments, writes your review notes and exports to Tally. Your clients’ statements never leave your browser.'),
+          h('p', { class: 'lp-kicker' }, h('i', null), 'Receivables for Indian businesses'),
+          h('h1', null, 'Get paid on time, ', h('em', null, 'without the chasing.')),
+          h('p', { class: 'lp-sub' }, 'Import unpaid invoices from Tally or Excel. Each customer gets their statement of account with a UPI pay button, and polite reminders go out before and after every due date. Your team logs calls and payment promises in one place.'),
           h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Get started'), jump('how', 'See how it works', 'lp-btn line lg')),
           h('p', { class: 'lp-fine' }, trial ? `Pro free for your first ${trial}. No card needed.` : 'Free plan available. No card needed.')),
         h('div', { class: 'lp-glow', 'aria-hidden': 'true' }, Array.from({ length: 9 }, (_, i) => h('i', { style: `--i:${i}` }))))),
       h('section', { class: 'lp-trust' }, h('div', { class: 'lp-wrap lp-trust-in' },
-        ['Reads PDF, CSV and Excel', 'Exports to Tally', 'On-device AI, zero uploads', 'Two-step sign-in', 'Full audit trail'].map(t => h('span', null, tick.cloneNode(true), t)))),
+        ['Imports from Tally and Excel', 'UPI pay link and QR', 'Automatic email reminders', 'MSME 45-day notice', 'Two-step sign-in and audit trail'].map(t => h('span', null, tick.cloneNode(true), t)))),
       h('section', { class: 'lp-sec lp-demo' }, h('div', { class: 'lp-wrap' },
-        h('p', { class: 'lp-eyebrow' }, 'The review screen'), h('h2', null, 'Every entry sorted before you look'),
-        h('div', { class: 'lp-shot', role: 'img', 'aria-label': 'Preview of the Statement Desk review screen with sample data' },
-          h('div', { class: 'lp-bar' }, h('i', null), h('i', null), h('i', null), h('span', null, 'statementdesk · March review')),
+        h('p', { class: 'lp-eyebrow' }, 'The collections screen'), h('h2', null, 'See who owes what, and who is late'),
+        h('div', { class: 'lp-shot', role: 'img', 'aria-label': 'Preview of the Statement Desk receivables screen with sample data' },
+          h('div', { class: 'lp-bar' }, h('i', null), h('i', null), h('i', null), h('span', null, 'statementdesk · Receivables')),
           h('div', { class: 'lp-app' },
-            h('aside', null, h('b', null, 'Clients'), ...['Acme Traders', 'Bright Dental', 'Kapoor & Sons', 'Nova Studio'].map((n, i) => h('span', { class: i === 1 ? 'on' : '' }, n, h('em', { class: 'dot s' + i }))), h('b', { class: 'gap' }, 'This month'), h('span', null, '3 of 4 received')),
+            h('aside', null, h('b', null, 'Customers'), ...['Sharma Traders', 'Nova Retail', 'Kapoor & Sons', 'Bright Dental'].map((n, i) => h('span', { class: i === 0 ? 'on' : '' }, n, h('em', { class: 'dot s' + i }))), h('b', { class: 'gap' }, 'This month'), h('span', null, '₹3.1 lakh collected')),
             h('div', { class: 'lp-main' },
-              h('div', { class: 'lp-stats' }, [['Money in', '₹4,82,300', 'cr'], ['Sorted by AI', '96%', ''], ['To check', '2', 'warn']].map(([a, b, c]) => h('div', null, h('small', null, a), h('strong', { class: c }, b)))),
+              h('div', { class: 'lp-stats' }, [['Outstanding', '₹4,82,300', 'cr'], ['Paid on time', '94%', ''], ['Late customers', '2', 'warn']].map(([a, b, c]) => h('div', null, h('small', null, a), h('strong', { class: c }, b)))),
               h('div', { class: 'lp-table' },
-                row('02 Mar', 'Zomato Ltd', 'Meals', '−₹1,240', 'a'), row('03 Mar', 'Amazon Web Services', 'Software', '−₹8,615', 'b'),
-                row('05 Mar', 'Client payment · Acme', 'Income', '+₹92,000', 'c'), row('07 Mar', 'Indian Oil', 'Travel', '−₹3,150', 'd'),
-                row('09 Mar', 'Unknown merchant', 'Needs review', '−₹2,400', 'w')))))
+                row('INV-1102', 'Nova Retail LLP', 'Due in 5 days', '₹86,500', 'a'), row('INV-1090', 'Bright Dental', 'Reminder sent', '₹42,000', 'b'),
+                row('INV-1077', 'Kapoor & Sons', 'Promised 18 Nov', '₹24,000', 'c'), row('INV-1063', 'Acme Traders', 'Due today', '₹31,800', 'd'),
+                row('INV-1041', 'Sharma Traders', '12 days late', '₹1,18,000', 'w')))))
       )),
       h('section', { class: 'lp-sec', id: 'features' }, h('div', { class: 'lp-wrap' },
-        h('p', { class: 'lp-eyebrow' }, 'Features'), h('h2', null, 'The busywork, done for you'),
-        h('p', { class: 'lp-lead' }, 'Autopilot does the sorting, checking and chasing. Your team only looks at what needs a human.'),
+        h('p', { class: 'lp-eyebrow' }, 'Features'), h('h2', null, 'The follow-up, done for you'),
+        h('p', { class: 'lp-lead' }, 'Statements, reminders and the payment link go out on their own. Your team only calls the customers who still have not paid.'),
         h('div', { class: 'lp-grid' },
-          feat('M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z', 'AI categorisation', 'Learns from your merchant rules and labels new merchants with a confidence score. Accept every suggestion in one click and it remembers.'),
-          feat('M12 9v4 M12 17h.01 M10.3 3.9L2 18a2 2 0 001.7 3h16.6a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z', 'Exceptions found for you', 'Possible duplicate payments, unusually large debits, unexplained credits and broken balance chains are flagged before you start.'),
-          feat('M6 3h12v18l-3-2-3 2-3-2-3 2z M9 8h6 M9 12h6', 'Review notes, written', 'A ready summary of totals, top spending, reconciliation and open items. Copy it into working papers or a client email.'),
-          feat('M4 6h16M4 12h16M4 18h10', 'A board that moves itself', 'Opening a statement moves the client to In review. Clients who have not sent one get a drafted reminder.'),
-          feat('M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z', 'Private AI, on your device', 'The model runs in your browser. Transactions, balances and descriptions never reach our servers or any AI provider.'),
-          feat('M16 20v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1 M9.5 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7 M21 20v-1a4 4 0 00-3-3.9 M16 4.1a3.5 3.5 0 010 6.8', 'Teams, roles and audit', 'Staff see only their assigned clients. Two-step sign-in and a full audit trail of who did what.')))),
+          feat('M4 4h16v16H4z M4 9h16 M9 9v11', 'Import from Tally or Excel', 'Export Bills Receivable from Tally, or drop any sheet. Customers and invoices are matched by name and number, so importing again just updates what changed.'),
+          feat('M3 7h18v13H3z M3 7l2-4h14l2 4 M12 11v5 M9.5 13.5h5', 'Statements customers can pay', 'Each customer gets a private link with their unpaid invoices, the total, and a UPI button and QR code with the amount filled in.'),
+          feat('M4 4h16v12H5l-1 4z M8 9h8 M8 12h5', 'Reminders on autopilot', 'Polite emails go out 3 days before the due date and 1, 7, 15 and 30 days after. Change the days, pause a customer, or send one now.'),
+          feat('M8 3v4 M16 3v4 M3 9h18 M4 5h16v16H4z M9 15l2 2 4-4', 'Promises that stick', 'Log calls and payment promises. Reminders wait until the promised date, and a missed promise shows up in red.'),
+          feat('M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z', 'MSME protection, stated plainly', 'Add your Udyam number and every reminder notes the 45-day rule, and that buyers cannot claim the expense under section 43B(h) until they pay.'),
+          feat('M16 20v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1 M9.5 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7 M21 20v-1a4 4 0 00-3-3.9 M16 4.1a3.5 3.5 0 010 6.8', 'Teams, roles and audit', 'Assign customers to staff, who see only their own list. Two-step sign-in and a full log of who did what.')))),
       h('section', { class: 'lp-sec alt', id: 'how' }, h('div', { class: 'lp-wrap' },
-        h('p', { class: 'lp-eyebrow' }, 'How it works'), h('h2', null, 'From statement to done in three steps'),
+        h('p', { class: 'lp-eyebrow' }, 'How it works'), h('h2', null, 'From unpaid to paid in three steps'),
         h('ol', { class: 'lp-steps' },
-          step('1', 'Add your clients', 'Create a book for each client or account and assign it to a team member.'),
-          step('2', 'Drop in the statement', 'AI sorts every entry, checks the balances and flags exceptions in seconds, on your device.'),
-          step('3', 'Check the flags, mark done', 'Accept the suggestions, look at what was flagged, copy the review notes and close the month.')))),
+          step('1', 'Import your unpaid invoices', 'From Tally, Excel, or one by one. It takes a minute.'),
+          step('2', 'Turn on reminders', 'Add your UPI ID and reply-to email. Customers get their statement on the right days, in your company’s name.'),
+          step('3', 'Follow up what is left', 'The list puts the latest payers first. Log calls and promises, record payments, and watch the ageing shrink.')))),
       h('section', { class: 'lp-sec' }, h('div', { class: 'lp-wrap lp-split' },
-        h('div', null, h('p', { class: 'lp-eyebrow' }, 'Privacy'), h('h2', null, 'We cannot leak what we never receive'),
-          h('p', { class: 'lp-lead' }, 'Most tools upload your statements. Statement Desk does the reading on your own device, so the sensitive part never reaches a server.')),
+        h('div', null, h('p', { class: 'lp-eyebrow' }, 'Why it works'), h('h2', null, 'Make paying the easy option'),
+          h('p', { class: 'lp-lead' }, 'Most late payers are not refusing. They lost the invoice, forgot the date, or need the exact amount. A statement with a pay button, sent on schedule, removes every excuse.')),
         h('div', { class: 'lp-two' },
-          h('div', { class: 'lp-box' }, h('h3', null, 'Stays in your browser'), h('ul', null, ['Transactions and amounts', 'Balances and descriptions', 'Reference numbers', 'The statement file itself'].map(t => h('li', null, t)))),
-          h('div', { class: 'lp-box' }, h('h3', null, 'Saved to your workspace'), h('ul', null, ['Merchant-name rules', 'Your own-account keywords', 'Client names and status', 'Counts and file types'].map(t => h('li', null, t))))),
+          h('div', { class: 'lp-box' }, h('h3', null, 'Your customer gets'), h('ul', null, ['Their open invoices and total', 'A UPI button and QR code', 'Reminders before and after due dates', 'Your name and your reply-to email'].map(t => h('li', null, t)))),
+          h('div', { class: 'lp-box' }, h('h3', null, 'Your team gets'), h('ul', null, ['Ageing: not due, 30, 60, 90+ days', 'Who promised what, and when', 'Money collected this month', 'One list per staff member'].map(t => h('li', null, t))))),
         h('a', { class: 'lp-more', href: '#/security' }, 'How we protect your data →'))),
       h('section', { class: 'lp-sec alt', id: 'pricing' }, h('div', { class: 'lp-wrap' },
-        h('p', { class: 'lp-eyebrow' }, 'Pricing'), h('h2', null, 'Simple plans that scale with your clients'),
-        h('p', { class: 'lp-lead' }, trial ? `Every new workspace gets Pro free for the first ${trial}, so you can try it on real clients. Keep it, or stay on Free.` : 'Start free. Upgrade when you add clients or teammates.'),
+        h('p', { class: 'lp-eyebrow' }, 'Pricing'), h('h2', null, 'Simple plans that grow with your customers'),
+        h('p', { class: 'lp-lead' }, trial ? `Every new workspace gets Pro free for the first ${trial}, so you can try it on real customers. Keep it, or stay on Free.` : 'Start free. Upgrade when you add customers or teammates.'),
         h('div', { class: 'lp-plans' },
-          plan('Free', '₹0', 'One book, one person.', ['1 client book', '1 seat', 'AI autopilot', 'Exception flags']),
-          plan('Pro', '₹499', 'For small teams and freelancers.', ['15 client books', '3 seats', 'Everything in Free', 'Audit trail'], true),
-          plan('Firm', '₹2,499', 'For growing accounting firms.', ['150 client books', '15 seats', 'Everything in Pro', 'Role-based access'])))),
+          plan('Free', '₹0', 'Try it on your top customers.', ['10 customers', '1 seat', 'Statement links with UPI', 'Reminders you send']),
+          plan('Pro', '₹499', 'For small businesses.', ['250 customers', '3 seats', 'Automatic reminders', 'Audit trail'], true),
+          plan('Business', '₹2,499', 'For distributors and growing teams.', ['2,500 customers', '15 seats', 'Everything in Pro', 'Role-based access'])))),
       h('section', { class: 'lp-sec', id: 'faq' }, h('div', { class: 'lp-wrap lp-faq' },
         h('p', { class: 'lp-eyebrow' }, 'FAQ'), h('h2', null, 'Questions, answered'),
-        faq('Are my bank statements uploaded?', 'No. Files are read in your browser. Only merchant rules, own-account keywords, counts and file types are sent to the server.'),
-        faq('Does the AI send my statements to an AI company?', 'No. The model runs inside your browser and learns from your saved merchant rules. No statement data reaches us or any AI provider.'),
-        faq('Which file types are supported?', 'PDF, CSV and Excel statements.'),
-        faq('Can I invite my team?', 'Yes. Pro includes 3 seats and Firm includes 15. Staff only see the books assigned to them.'),
-        trial ? faq('What happens when the free Pro period ends?', `Nothing is charged automatically. After ${trial} you move to Free unless you choose a plan, and your books and rules stay as they are.`) : null,
+        faq('Do my customers need an account?', 'No. They open a private link from the email. It shows only their own invoices, and you can replace the link at any time.'),
+        faq('Who are the emails from?', 'They are sent by Statement Desk in your company’s name, and replies go to the reply-to address you set in Settings.'),
+        faq('Do you take a cut of payments?', 'No. UPI payments go straight from your customer to your own UPI ID. We never touch the money.'),
+        faq('Does it work with Tally?', 'Yes. Export the Bills Receivable report to Excel and import it. Import again whenever you like: new invoices are added and part-payments are updated.'),
+        faq('Can I invite my team?', 'Yes. Pro includes 3 seats and Business includes 15. Staff only see the customers assigned to them.'),
+        trial ? faq('What happens when the free Pro period ends?', `Nothing is charged automatically. After ${trial} you move to Free unless you choose a plan, and your customers and invoices stay as they are.`) : null,
         faq('Can I change plans later?', 'Yes. Upgrade or cancel from your account at any time.'))),
       h('section', { class: 'lp-final' }, h('div', { class: 'lp-wrap' },
-        h('h2', null, 'Make this month’s review the easy one'),
+        h('h2', null, 'Get this month’s payments in on time'),
         h('p', { class: 'lp-lead' }, 'Create a free workspace in under a minute.'),
         h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free'), h('a', { class: 'lp-btn line lg', href: '#/login' }, 'Sign in'))))),
     lpFoot());
@@ -876,7 +1068,7 @@ function lpNav(links) {
 function lpFoot() {
   const mail = G.me?.contactEmail;
   return h('footer', { class: 'lp-foot' }, h('div', { class: 'lp-wrap lp-foot-in' },
-    h('div', { class: 'lp-foot-brand' }, h('a', { class: 'lp-brand', href: '#/' }, h('span', { class: 'lp-logo', 'aria-hidden': 'true' }), 'Statement Desk'), h('p', null, 'Statements never leave your browser.')),
+    h('div', { class: 'lp-foot-brand' }, h('a', { class: 'lp-brand', href: '#/' }, h('span', { class: 'lp-logo', 'aria-hidden': 'true' }), 'Statement Desk'), h('p', null, 'Get paid on time.')),
     h('nav', { class: 'lp-foot-links', 'aria-label': 'Footer' }, h('a', { href: '#/security' }, 'Security'), h('a', { href: '#/privacy' }, 'Privacy'), h('a', { href: '#/terms' }, 'Terms'), mail ? h('a', { href: 'mailto:' + mail }, 'Contact') : null, h('a', { href: '#/login' }, 'Log in')),
     h('p', { class: 'lp-foot-c' }, '© ' + new Date().getFullYear() + ' Statement Desk')));
 }
@@ -884,41 +1076,40 @@ function lpFoot() {
 /* ================================================================ public policy pages */
 // Plain statements of what the code does. Keep them true: change the page when the behaviour changes.
 const DOCS = {
-  security: () => ({ eyebrow: 'Security', title: 'How we protect your data', lead: 'Statement Desk is built so the most sensitive part of your work, the bank statement itself, never reaches us. This page says exactly what we hold and how it is protected.', sections: [
-    ['Statements stay on your device', 'Statement files are opened and read inside your browser. Transactions, amounts, balances, descriptions and reference numbers are never sent to our servers or to any AI provider. The AI that sorts entries runs in your browser too.',
-      'The server stores only what is needed to run your workspace:', ['Your account: name, email, a hash of your password and your two-step sign-in settings', 'Your workspace: its members and their roles, client (book) names, monthly status and assignments', 'Merchant-name rules, your own-account keywords and Tally ledger names', 'Counts and file types of the statements you open'],
-      'Every release runs an automated test that opens real statements end to end, then searches every database table for statement text. A release that stores any cannot ship.',
-      'To let you reopen a statement later, the last one you opened for a book can be kept in this browser’s own storage. It stays on that device; clear it from your browser settings at any time.'],
+  security: () => ({ eyebrow: 'Security', title: 'How we protect your data', lead: 'Your customer list and unpaid invoices are commercial secrets. This page says exactly what we hold and how it is protected.', sections: [
+    ['What we store', 'To send statements and reminders, the server keeps what you import or type in:', ['Your account: name, email, a hash of your password and your two-step sign-in settings', 'Your workspace: members and their roles, settings, your UPI ID, Udyam number and reply-to email', 'Customers: name, email, phone and notes', 'Invoices: number, dates, amount and what has been paid, plus the payments, notes, calls and promises your team records'],
+      'Spreadsheets you import are read in your browser; only the rows above are sent. The file itself is not uploaded.',
+      'Payments are not handled by us: UPI money goes directly from your customer to your UPI ID.'],
     ['Signing in', ['Passwords are hashed with scrypt, a slow, memory-hard algorithm. We never store or see them in plain text.', 'Two-step sign-in works with any authenticator app (TOTP), with one-time recovery codes. Authenticator secrets are encrypted with AES-256-GCM; recovery codes are stored only as hashes.', 'Workspace owners can require two-step sign-in for every member.', 'Sessions use HttpOnly, Secure, SameSite cookies that scripts cannot read. They expire after a period without use and after a maximum age, and you can sign out any device from your account page.', 'Changing your password signs out your other devices.', 'Sign-in, sign-up and password-reset attempts are rate limited per account and per network address.']],
-    ['Inside your workspace', ['Every request is checked against the workspace it belongs to. Automated tests try to read and change other firms’ records on every route, and each attempt must be refused.', 'Four roles: owner, admin, member and viewer. Members see only the client books assigned to them.', 'An activity log records changes to members, books, rules, settings and billing: who made them and when.']],
+    ['Inside your workspace', ['Every request is checked against the workspace it belongs to. Automated tests try to read and change other companies’ records on every route, and each attempt must be refused.', 'Four roles: owner, admin, member and viewer. Members and viewers see only the customers assigned to them.', 'An activity log records changes to members, customers, invoices, payments, settings and billing: who made them and when.']],
+    ['Customer statement links', ['Each customer’s link carries a signed, unguessable key and shows only that customer’s open invoices. It cannot be used to see anything else.', 'You can replace a link at any time; the old one stops working at once. Archiving a customer turns the link off.', 'Statement pages are marked so search engines do not index them, and requests to them are rate limited.']],
     ['On the wire and in the browser', ['All traffic uses HTTPS, with HSTS so browsers refuse plain HTTP.', 'A strict Content Security Policy allows scripts only from our own site, which blocks injected code.', 'Every change is protected against cross-site request forgery with per-session tokens and origin checks.', 'Fonts and libraries are served from our own domain. The only outside script is Razorpay’s checkout, loaded when you choose to pay. Card and UPI details are entered with Razorpay and never reach our servers.', 'No analytics, advertising or tracking scripts.']],
     ['Infrastructure', 'The application runs on Render, the database is managed PostgreSQL on Neon, and email is sent through Brevo. Payments are handled by Razorpay. Each is reached over encrypted connections, and production refuses to start without HTTPS and its encryption key.'],
-    ['Your data, your control', ['Download your account data as a file from your account page.', 'Delete your account from the same page.', 'Owners can delete a workspace, which removes its books, rules and activity log.']],
+    ['Your data, your control', ['Download your account data as a file from your account page.', 'Delete your account from the same page.', 'Owners can delete a workspace, which removes its customers, invoices, payments and activity log.']],
     ['Reporting a vulnerability', () => P('If you find a security problem, email ', mailLink(), ' with the steps to reproduce it. We will acknowledge your report and keep you updated while we fix it.'),
       'Please do not access or change other people’s data, and do not disrupt the service while testing. We will not take action against good-faith research that follows these rules.',
       () => P('Our contact details are also published at ', h('a', { href: '/.well-known/security.txt' }, '/.well-known/security.txt'), '.')],
   ] }),
   privacy: () => ({ eyebrow: 'Privacy policy', title: 'Your privacy', lead: 'This policy explains what personal data Statement Desk handles, why, and the rights you have under India’s Digital Personal Data Protection Act, 2023.', sections: [
-    ['Who we are', 'Statement Desk provides software for reviewing bank statements. We decide how your account data is used, so for that data we are the data fiduciary. Information you add about your own clients, such as client names, is processed on behalf of your firm, which decides why it is used.',
+    ['Who we are', 'Statement Desk provides software for following up unpaid invoices. We decide how your account data is used, so for that data we are the data fiduciary. Information you add about your own customers, such as their names, emails and invoices, is processed on behalf of your company, which decides why it is used.',
       () => P('Questions or requests: ', mailLink(), '.')],
-    ['What we never collect', 'The contents of bank statements. Files are read inside your browser; transactions, amounts, balances, descriptions and reference numbers are not sent to us.'],
-    ['What we collect', ['Account: your name, email address, a hash of your password, and your two-step sign-in settings.', 'Workspace: its name, members and their roles, invitations (the invitee’s email address), client book names, monthly status, assignments, merchant-name rules, own-account keywords and Tally ledger names.', 'Usage counts: how many statements were opened and their file types.', 'Billing: your plan and the subscription and payment references from Razorpay. Card and UPI details are held by Razorpay, not by us.', 'Security records: the IP address and browser type of your signed-in sessions, and the IP address on activity-log entries.']],
-    ['Why we use it', ['To provide the service and keep your workspace working.', 'To sign you in securely and protect accounts from abuse.', 'To send emails about your account: verification, password resets, invitations and billing.', 'To process payments for paid plans.', 'To meet legal obligations.'],
+    ['What we collect', ['Account: your name, email address, a hash of your password, and your two-step sign-in settings.', 'Workspace: its name, members and their roles, invitations (the invitee’s email address), assignments, and settings such as your UPI ID, Udyam number and reply-to email.', 'Your customers: names, emails, phone numbers and notes; their invoices, payments, and the calls, notes and payment promises your team logs.', 'Billing: your plan and the subscription and payment references from Razorpay. Card and UPI details are held by Razorpay, not by us.', 'Security records: the IP address and browser type of your signed-in sessions, and the IP address on activity-log entries.']],
+    ['Why we use it', ['To provide the service and keep your workspace working.', 'To sign you in securely and protect accounts from abuse.', 'To send emails about your account (verification, password resets, invitations and billing), and statements and reminders to your customers on your behalf.', 'To process payments for paid plans.', 'To meet legal obligations.'],
       'We do not sell your data, use it for advertising, or share it for anyone else’s marketing.'],
     ['Who processes it for us', ['Render: hosts the application.', 'Neon: hosts the database.', 'Brevo: sends our emails.', 'Razorpay: processes payments.'], 'These providers act on our instructions and may store data outside India.'],
-    ['Cookies and browser storage', ['One cookie keeps you signed in. It is strictly necessary and is not used for tracking.', 'Your browser’s local storage remembers preferences such as theme, density and the last workspace you opened.', 'Your browser’s own database can keep the last statement you opened for a book so you can reopen it. It never leaves your device.'], 'We do not use analytics or advertising cookies.'],
+    ['Cookies and browser storage', ['One cookie keeps you signed in. It is strictly necessary and is not used for tracking.', 'Your browser’s local storage remembers preferences such as theme, density and the last workspace you opened.', 'Customer statement pages set no cookies.'], 'We do not use analytics or advertising cookies.'],
     ['How long we keep it', ['Account and workspace data: while your account exists. Deleting your account or workspace removes it.', 'Expired sessions and sign-in links are deleted automatically.', 'Billing records may be kept longer where tax or accounting law requires.']],
     ['Your rights', ['Access: download your account data from your account page.', 'Correction: change your name and email from your account page, or ask us.', 'Erasure: delete your account from your account page, or ask us.', 'Withdraw consent: stop using the service and delete your account.', 'Nominate: name someone to exercise these rights if you cannot.', 'Grievance: complain to us, and if you are not satisfied, to the Data Protection Board of India.'],
       () => P('Our grievance officer can be reached at ', mailLink(), '. We will respond within the time the law requires.')],
-    ['Children', 'Statement Desk is meant for professionals and is not for anyone under 18.'],
+    ['Children', 'Statement Desk is meant for businesses and is not for anyone under 18.'],
     ['Changes', 'If we change this policy we will update the date on this page, and tell you by email before any change that reduces your rights.'],
   ] }),
   terms: () => ({ eyebrow: 'Terms of service', title: 'Terms of service', lead: 'These terms apply when you use Statement Desk. By creating an account you agree to them.', sections: [
-    ['Your account', ['You must be at least 18 and able to accept these terms, for yourself or for the firm you sign up for.', 'Keep your password and two-step sign-in device safe. You are responsible for what happens in your account.', 'Workspace owners decide who joins their workspace and what role each person has.']],
-    ['Your data', ['You own the data you add. We use it only to provide the service, as described in the privacy policy.', 'Statements are read on your device and are not stored by us, so keep your own copies.', 'You confirm you are allowed to process your clients’ information in Statement Desk.']],
+    ['Your account', ['You must be at least 18 and able to accept these terms, for yourself or for the company you sign up for.', 'Keep your password and two-step sign-in device safe. You are responsible for what happens in your account.', 'Workspace owners decide who joins their workspace and what role each person has.']],
+    ['Your data', ['You own the data you add. We use it only to provide the service, as described in the privacy policy.', 'Your accounting system, such as Tally, stays your record of truth; keep your own copies.', 'You confirm you are allowed to process your customers’ information in Statement Desk, and to email them about money they owe you.']],
     ['Fair use', ['Do not break the law, harm other users, or try to get around security, rate limits or plan limits.', 'Do not probe the service in a way that disrupts it, or access data that is not yours. See the security page for how to report a vulnerability.', 'Do not resell the service without our written permission.']],
     ['Plans and payment', () => ['Prices are shown in Indian rupees on our website. Paid plans renew each month through Razorpay until you cancel.', trialText() ? `New workspaces get Pro free for ${trialText()}. Nothing is charged when it ends unless you choose a plan.` : null, 'You can cancel at any time from the billing page. Your plan continues until the end of the period you paid for.', 'Payments already made are not refunded for part of a month, except where the law requires.', 'We may change prices with at least 30 days’ notice by email.'].filter(Boolean)],
-    ['AI suggestions are not advice', 'Categories, exception flags, review notes and Tally exports are produced automatically to save you time. They can be wrong. Check them before you rely on them; they are not accounting, tax or legal advice.'],
+    ['Reminders and notices', ['You are responsible for the invoices you send reminders about being correct and genuinely due.', 'Do not use Statement Desk to send messages that harass, threaten or mislead anyone. We may suspend sending for accounts that receive abuse complaints.', 'The MSME notice in reminders summarises the law to help you; it is not legal advice.']],
     ['Availability and changes', 'We work to keep Statement Desk available and secure but cannot promise it will never be interrupted. We may improve or change features; we will tell you before removing anything you pay for.'],
     ['Suspension and closing', 'We may suspend an account that breaks these terms or puts other users at risk. You can delete your account at any time from your account page.'],
     ['Liability', 'Statement Desk is provided as is. As far as the law allows, we are not liable for indirect or consequential losses, and our total liability for any claim is limited to the amount you paid us in the 12 months before it.'],
@@ -963,7 +1154,7 @@ function lpInit(page) {
     const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -8% 0px' });
     requestAnimationFrame(() => els.forEach(el => io.observe(el)));
   } else els.forEach(el => el.classList.add('in'));
-  // Hero demo: rows stagger in, totals count up, then the AI sorts the last unknown row.
+  // Hero demo: rows stagger in, totals count up, then the late customer pays.
   page.querySelectorAll('.lp-tr').forEach((r, i) => r.style.setProperty('--i', i));
   const nums = [...page.querySelectorAll('.lp-stats strong')], goal = [482300, 94, 2];
   const show = (el, n, i) => { el.textContent = i === 0 ? '₹' + Math.round(n).toLocaleString('en-IN') : Math.round(n) + (i === 1 ? '%' : ''); };
@@ -976,8 +1167,8 @@ function lpInit(page) {
   setTimeout(() => {
     if (!page.isConnected) return;
     const chip = page.querySelector('.lp-c-w'); if (!chip) return;
-    chip.classList.replace('lp-c-w', 'lp-c-d'); chip.textContent = 'Travel · AI 92%';
-    goal[1] = 96; nums[1].textContent = '96%'; nums[1].classList.add('pop'); chip.previousElementSibling.textContent = 'Uber India';
+    chip.classList.replace('lp-c-w', 'lp-c-d'); chip.textContent = 'Paid via UPI';
+    goal[1] = 96; nums[1].textContent = '96%'; nums[1].classList.add('pop'); nums[2].textContent = '1';
   }, 3600);
 }
 
@@ -988,7 +1179,7 @@ async function pageOps() {
   catch (e) { return h('div', { class: 'panel' }, h('h2', null, 'Operator console'), h('p', { class: 'muted' }, e.message), e.code === 'mfa_required' ? h('a', { class: 'btn', href: '#/account' }, 'Set up two-step sign-in') : null); }
   const t = d.totals;
   const tile = (label, v) => h('div', { class: 'panel', style: 'display:grid; gap:4px' }, h('span', { class: 'eyebrow' }, label), h('span', { class: 'num', style: 'font-size:1.4rem' }, v));
-  return h('div', { class: 'stack' }, h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Operator console'), h('p', { class: 'small muted', style: 'margin:4px 0 0' }, 'Account-level data only. Client names and rules are not shown here.'))),
+  return h('div', { class: 'stack' }, h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Operator console'), h('p', { class: 'small muted', style: 'margin:4px 0 0' }, 'Account-level data only. Customer names and invoices are not shown here.'))),
     h('div', { class: 'plans' }, tile('MRR (active subscriptions)', inr(t.mrrInr)), tile('Workspaces', `${t.workspaces} · ${t.byPlan.pro} Pro · ${t.byPlan.firm} Firm`), tile('Users', `${t.users} · ${t.signups30d} new in 30 days`), tile('Active users, 7 days', t.activeUsers7d)),
     h('div', { class: 'tbl-wrap' }, h('table', { style: 'min-width:760px' }, h('thead', null, h('tr', null, ['Workspace', 'Owner', 'Plan', 'Members', 'Books', 'Created', ''].map(x => h('th', null, x)))),
       h('tbody', null, d.workspaces.map(w => h('tr', null, h('td', null, h('strong', null, w.name), h('div', { class: 'tiny faint' }, w.kind)), h('td', { class: 'small' }, w.ownerEmail || '–'),

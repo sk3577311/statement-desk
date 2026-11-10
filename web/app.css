@@ -69,7 +69,7 @@ button,input,select,textarea{font:inherit; color:inherit}
 .grid2{display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px}
 @media (max-width:640px){.grid2{grid-template-columns:1fr}}
 .panel{background:var(--surface); border:1px solid var(--line); border-radius:var(--r); padding:20px; min-width:0}
-.stack{display:grid; gap:20px; min-width:0}
+.stack{display:grid; gap:20px; min-width:0; align-content:start}
 .err{background:var(--debit-soft); color:var(--debit); border:1px solid color-mix(in srgb,var(--debit) 25%,transparent); padding:10px 12px; border-radius:var(--r); font-size:.88rem}
 .okmsg{background:var(--credit-soft); color:var(--credit); border:1px solid color-mix(in srgb,var(--credit) 25%,transparent); padding:10px 12px; border-radius:var(--r); font-size:.88rem}
 .note{background:var(--warn-soft); color:var(--warn); border:1px solid color-mix(in srgb,var(--warn) 25%,transparent); padding:10px 12px; border-radius:var(--r); font-size:.86rem}
@@ -693,3 +693,25 @@ td{font-size:.875rem}
   .auth-card > .brand{display:flex}
   .auth-main{padding-top:64px}
 }
+
+/* ---- collections */
+.r{text-align:right}
+.late{color:var(--debit); font-weight:600}
+tr.paid td{color:var(--ink-3); text-decoration:line-through; text-decoration-color:color-mix(in srgb,currentColor 40%,transparent)}
+.statbar.static > div{background:var(--surface); padding:14px 16px; display:grid; gap:2px}
+.statbar .v.sm{font-size:1rem}
+.age-bar{display:flex; height:12px; border-radius:999px; overflow:hidden; background:var(--line); gap:2px}
+.age-bar span{min-width:0}
+.age-0{background:var(--accent)} .age-1{background:#e5b33a} .age-2{background:#ec8a2f} .age-3{background:#e05a3a} .age-4{background:var(--debit)}
+.age-legend{display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:8px}
+.age-legend > div{display:grid; gap:2px}
+.age-legend i{display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:6px; vertical-align:middle}
+@media (max-width:560px){.age-legend{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.log{list-style:none; margin:0; padding:0; display:grid; gap:10px}
+.log li{display:flex; gap:8px; align-items:baseline; flex-wrap:wrap}
+.stmt{min-height:100vh; padding:32px 16px; background:var(--bg)}
+.stmt-in{max-width:760px; margin:0 auto}
+.stmt-pay{display:flex; gap:20px; align-items:center; flex-wrap:wrap}
+@media print{.no-print{display:none !important} .stmt{padding:0} .stmt-pay .btn{display:none}}
+.stmt td,.stmt th{white-space:nowrap}
+@media (max-width:480px){.stmt th:nth-child(2),.stmt td:nth-child(2),.stmt th:nth-child(3),.stmt td:nth-child(3){display:none}}

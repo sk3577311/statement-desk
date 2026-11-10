@@ -27,7 +27,7 @@ module.exports = function authRoutes(db) {
     const b = parse(z.object({
       name: z.string().trim().min(1).max(80), email, password,
       workspaceName: z.string().trim().min(1).max(80).optional(),
-      kind: z.enum(['personal', 'firm']).default('personal'),
+      kind: z.enum(['personal', 'firm']).optional(), // ignored: every workspace is a company now
       inviteToken: z.string().max(100).optional(),
     }), req.body);
     checkPassword(b.password, b.email);
@@ -53,7 +53,7 @@ module.exports = function authRoutes(db) {
         await db.prepare('UPDATE invites SET accepted_at = ? WHERE id = ?').run(now, invite.id);
       } else {
         const wsId = C.newId();
-        await db.prepare('INSERT INTO workspaces (id, name, kind, plan, trial_ends_at, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(wsId, b.workspaceName || (b.kind === 'firm' ? `${b.name}'s firm` : `${b.name}'s books`), b.kind, 'free', cfg.TRIAL_DAYS ? Math.floor(now / 1000) + cfg.TRIAL_DAYS * 86400 : null, now);
+        await db.prepare('INSERT INTO workspaces (id, name, kind, plan, trial_ends_at, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(wsId, b.workspaceName || `${b.name}'s company`, 'firm', 'free', cfg.TRIAL_DAYS ? Math.floor(now / 1000) + cfg.TRIAL_DAYS * 86400 : null, now);
         await db.prepare('INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(wsId, userId, 'owner', now);
       }
     });

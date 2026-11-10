@@ -4,7 +4,3 @@ node_modules/
 tests/shots/
 web/vendor/
 web/fonts.css
-web/explorer/
-web/explorer.html
-tests/explorer/shots/
-dist/

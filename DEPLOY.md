@@ -6,7 +6,7 @@ Everything here costs ₹0. The one optional cost is your own domain name. Until
 |---|---|---|
 | App server | Render web service, Singapore | Sleeps after 15 min without visitors; the first request then takes about a minute. 750 instance hours a month (enough for one always-on service). 0.1 CPU, 512 MB. No disk, which is why the database is elsewhere. Outgoing SMTP ports are blocked, which is why email uses an HTTP API |
 | Database | Neon Postgres, Singapore (`aws-ap-southeast-1`) | 1 GB storage, 100 compute-hours a month, sleeps after 5 min idle, 6-hour point-in-time restore |
-| Email | Resend HTTP API (or Brevo) | Resend free: about 100 emails a day, 3,000 a month (verify on resend.com/pricing) |
+| Email | Brevo or Resend HTTP API | Brevo free: about 300 emails a day; Resend free: about 100 a day. Reminders count against this, so upgrade before customers rely on them |
 | Backups | GitHub Actions (this repo) | Nightly encrypted dump, kept 30 days |
 | Security checks | GitHub Actions + Dependabot | Tests, dependency audit, secret scan, static analysis on every push. Render only deploys when they all pass |
 
@@ -57,7 +57,8 @@ Then go to **Actions → Backup → Run workflow** once and check that an artifa
 gpg --batch --passphrase "$BACKUP_PASSPHRASE" -d backup.sql.gz.gpg | gunzip | psql "$RESTORE_DATABASE_URL"
 ```
 
-## 7. Optional: no cold starts
+## 7. Reminders and cold starts
+Reminders are sent by a timer inside the app, so the app must be awake during the day. `.github/workflows/wake.yml` requests `/healthz` four times a day between 9 am and 6 pm India time, which wakes Render and runs the reminder job. For no cold starts at all:
 Create a free job at cron-job.org that requests `https://<your-app>/livez` every 10 minutes. `/livez` never touches the database, so Neon still sleeps and keeps its compute hours. This uses about 744 of Render's 750 free hours, so it only works for one service.
 
 ## 8. Optional: your own domain (paid, a few hundred rupees a year)
@@ -69,11 +70,11 @@ Create a free job at cron-job.org that requests `https://<your-app>/livez` every
 ## When to start paying
 - **First paying customer:** move Render to its smallest paid plan. A one-minute cold start is not acceptable to someone paying you.
 - **Neon storage near 1 GB, or compute hours running out:** move to Neon's paid plan.
-- **More than 300 emails a day:** Resend paid, or Amazon SES.
+- **More than 300 emails a day:** Brevo or Resend paid, or Amazon SES. Reminders hit this sooner than sign-up emails did.
 
 ## Taking payments (when you have pilots)
 1. Activate Razorpay; it will review your website, so publish privacy, terms and refund pages first.
-2. Create two monthly plans (Pro, Firm) and put their IDs in `RAZORPAY_PLAN_PRO` and `RAZORPAY_PLAN_FIRM`.
+2. Create two monthly plans (Pro, Business) and put their IDs in `RAZORPAY_PLAN_PRO` and `RAZORPAY_PLAN_FIRM`.
 3. Add a webhook to `https://<your-app>/api/billing/webhook` for `subscription.*` events, with a secret in `RAZORPAY_WEBHOOK_SECRET`.
 4. Test end to end with test-mode keys before switching to live keys.
 
@@ -86,4 +87,4 @@ Create a free job at cron-job.org that requests `https://<your-app>/livez` every
 - Dependabot opens update pull requests weekly.
 - Render deploys only when all of these pass.
 
-**Not covered:** a human penetration test. GitHub's own code scanning and secret scanning are paid for private repositories, which is why the open-source tools above are used instead. Before your first paying firm, run OWASP ZAP (free) against the live site, and get an independent review when revenue allows.
+**Not covered:** a human penetration test. GitHub's own code scanning and secret scanning are paid for private repositories, which is why the open-source tools above are used instead. Before your first paying customer, run OWASP ZAP (free) against the live site, and get an independent review when revenue allows.

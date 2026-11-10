@@ -1,6 +1,7 @@
-"""Browser end-to-end test of the hosted product. Run: python3 tests/e2e.py  (needs: pip install playwright; a Chromium)."""
-import hmac, hashlib, base64, struct, time, json, os, re, signal, socket, subprocess, sys, tempfile, urllib.request
+"""Browser end-to-end test of the hosted product. Run: python3 tests/e2e.py  (needs: pip install playwright openpyxl; a Chromium)."""
+import hmac, hashlib, base64, struct, time, json, os, re, signal, socket, subprocess, sys, tempfile, urllib.request, datetime
 from playwright.sync_api import sync_playwright
+import openpyxl
 
 R = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(R, '..')
@@ -8,7 +9,7 @@ SHOTS = os.path.join(R, 'shots'); os.makedirs(SHOTS, exist_ok=True)
 s = socket.socket(); s.bind(('127.0.0.1', 0)); PORT = s.getsockname()[1]; s.close()
 BASE = f'http://127.0.0.1:{PORT}'
 DBURL = subprocess.check_output(['node', os.path.join(R, 'pg-test-db.js'), 'create']).decode().strip()
-env = {**os.environ, 'NODE_ENV': 'test', 'PORT': str(PORT), 'APP_URL': BASE, 'DATABASE_URL': DBURL, 'SCRYPT_N': '16384', 'IP_LIMIT_SCALE': '50', 'OPERATOR_EMAILS': 'owner@firm.example', 'TRIAL_DAYS': '0'}
+env = {**os.environ, 'NODE_ENV': 'test', 'PORT': str(PORT), 'APP_URL': BASE, 'DATABASE_URL': DBURL, 'SCRYPT_N': '16384', 'IP_LIMIT_SCALE': '50', 'OPERATOR_EMAILS': 'owner@rao.example', 'TRIAL_DAYS': '0'}
 srv = subprocess.Popen(['node', os.path.join(ROOT, 'server', 'index.js')], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
 for _ in range(100):
     try: urllib.request.urlopen(BASE + '/healthz'); break
@@ -27,119 +28,141 @@ def totp(secret, t=None):
     c = int((t or time.time()) // 30); d = hmac.new(key, struct.pack('>Q', c), hashlib.sha1).digest(); o = d[-1] & 15
     return str((struct.unpack('>I', d[o:o + 4])[0] & 0x7fffffff) % 1000000).zfill(6)
 
-PW = 'my firm password 2026'
-csp_errors = []
+# A Tally-style Bills Receivable export: a title row, bills grouped under the party, a narration column and a total row.
+today = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=5.5)).date()
+D = lambda n: today + datetime.timedelta(days=n)
+NARRATION = 'SECRET-NARRATION-7731'
+TMP = tempfile.mkdtemp()
+XLSX = os.path.join(TMP, 'bills_receivable.xlsx')
+wb = openpyxl.Workbook(); ws = wb.active
+for row in [['Rao Traders'], ['Bills Receivable'], [],
+            ['Date', 'Ref. No.', "Party's Name", 'Email', 'Opening Amount', 'Pending Amount', 'Due on', 'Narration'],
+            [D(-45), 'INV-1041', 'Sharma Traders', 'accounts@sharma.example', 118000, 118000, D(-15), NARRATION],
+            [D(-25), 'INV-1077', '', '', 54000, 24000, D(5), ''],
+            [D(-20), 'INV-1102', 'Nova Retail LLP', '', 86500, 86500, D(10), ''],
+            [D(-33), 'INV-1090', 'Kapoor & Sons', 'ap@kapoor.example', 42000, 42000, D(-3), ''],
+            ['Grand Total', '', '', '', 300500, 270500, '', '']]:
+    ws.append(row)
+wb.save(XLSX)
+
+PW = 'my company password 2026'
+errors = []
+def watch(page):
+    page.on('console', lambda m: errors.append(m.text) if 'Content Security Policy' in m.text else None)
+    page.on('pageerror', lambda e: errors.append('pageerror: ' + str(e)))
 try:
     with sync_playwright() as p:
         b = p.chromium.launch()
         ctx = b.new_context(viewport={'width': 1280, 'height': 860})
-        pg = ctx.new_page()
-        pg.on('console', lambda m: csp_errors.append(m.text) if 'Content Security Policy' in m.text else None)
-        pg.on('pageerror', lambda e: csp_errors.append('pageerror: ' + str(e)))
+        pg = ctx.new_page(); watch(pg)
 
-        # Sign up as a firm owner
+        pg.goto(BASE + '/'); pg.wait_for_selector('h1:has-text("Get paid on time")')
+        check('landing page describes collections', 'Tally' in pg.inner_text('main'))
+        pg.goto(BASE + '/#/security'); pg.wait_for_selector('text=Customer statement links')
+        check('security page explains what is stored', 'Invoices: number, dates, amount' in pg.inner_text('main'))
+
+        # Sign up, confirm, sign in
         pg.goto(BASE + '/#/signup')
-        pg.fill('#name', 'Asha Rao'); pg.fill('#email', 'owner@firm.example'); pg.fill('#password', PW); pg.fill('#wsname', 'Rao & Associates')
+        pg.fill('#name', 'Asha Rao'); pg.fill('#email', 'owner@rao.example'); pg.fill('#password', PW); pg.fill('#wsname', 'Rao Traders')
         pg.click('button[type=submit]')
         pg.wait_for_selector('text=Check your email')
-        check('signup asks to confirm email', True)
-        pg.goto(link('owner@firm.example', 'verify')); pg.wait_for_selector('text=Email confirmed')
+        pg.goto(link('owner@rao.example', 'verify')); pg.wait_for_selector('text=Email confirmed')
         pg.click('a:has-text("Sign in")')
-        pg.fill('#email', 'owner@firm.example'); pg.fill('#password', PW); pg.click('button[type=submit]')
-        pg.wait_for_selector('h1:has-text("Clients for")')
-        check('owner lands on the client board', pg.is_visible('text=Add your first client'))
+        pg.fill('#email', 'owner@rao.example'); pg.fill('#password', PW); pg.click('button[type=submit]')
+        pg.wait_for_selector('h1:has-text("Receivables")')
+        check('owner lands on an empty receivables list', pg.is_visible('text=Bring in your unpaid invoices'))
         check('admin is nudged to turn on two-step sign-in', pg.is_visible('text=Turn on two-step sign-in'))
-        pg.screenshot(path=os.path.join(SHOTS, 'board_empty.png'))
+        wid = pg.url.split('/w/')[1].split('/')[0]
 
-        # Free plan allows one client; add it, then hit the limit
-        pg.click('button:has-text("Add client")')
-        pg.fill('#b-name', 'Kiran Textiles'); pg.fill('#b-email', 'accounts@kiran.example')
-        pg.click('.dialog button:has-text("Add")')
-        pg.wait_for_selector('h1:has-text("Kiran Textiles")')
-        wid = pg.url.split('/w/')[1].split('/')[0]; bid = pg.url.split('/books/')[1]
-        pg.goto(BASE + f'/#/w/{wid}'); pg.wait_for_selector('td.name a:has-text("Kiran Textiles")')
-        pg.click('button:has-text("Add client")'); pg.fill('#b-name', 'Second Client'); pg.click('.dialog button:has-text("Add")')
-        pg.wait_for_selector('.dialog .err')
-        check('plan limit shown when adding beyond Free', 'Free plan includes 1 client' in pg.inner_text('.dialog .err'), pg.inner_text('.dialog .err'))
-        pg.click('.dialog button:has-text("Cancel")')
+        # Import the Tally file
+        pg.click('.page-head button:has-text("Import invoices")')
+        pg.set_input_files('#imp-file', XLSX)
+        pg.wait_for_selector('.dialog .okmsg, .dialog .err:not([hidden])')
+        msg = pg.inner_text('.dialog .okmsg')
+        check('import preview reads the Tally layout', '4 invoices for 3 customers (3 new)' in msg and '2,70,500' in msg, msg)
+        pg.get_by_role('button', name='Import', exact=True).click()
+        pg.wait_for_selector('#toast:has-text("Imported: 4 new invoices")')
+        pg.wait_for_selector('td.name a:has-text("Sharma Traders")')
+        names = pg.eval_on_selector_all('td.name a', 'els => els.map(e => e.textContent)')
+        check('latest payer listed first', names == ['Sharma Traders', 'Kapoor & Sons', 'Nova Retail LLP'], str(names))
+        check('missing email flagged', pg.is_visible('.pill:has-text("No email")'))
+        check('reminders-off tip shown', pg.is_visible('text=Automatic reminders are off'))
+        pg.screenshot(path=os.path.join(SHOTS, 'board_desktop.png'))
 
-        # Upgrade in test mode
+        # Customer page: record a payment, log a promise
+        pg.click('td.name a:has-text("Sharma Traders")'); pg.wait_for_selector('h1:has-text("Sharma Traders")')
+        bid = pg.url.split('/books/')[1]
+        pg.click('button:has-text("Record payment")'); pg.fill('#pay-amt', '50,000'); pg.fill('#pay-note', 'UTR 99812')
+        pg.get_by_role('button', name='Record', exact=True).click()
+        pg.wait_for_selector('#toast:has-text("Payment recorded")')
+        pg.wait_for_selector('h2:has-text("Payments")')
+        bal = pg.inner_text('tr:has-text("INV-1041")')
+        check('payment applied to the oldest invoice', '68,000' in bal, bal)
+        pg.click('.seg button:has-text("Promise to pay")'); pg.fill('#fu-text', 'Cheque after month end'); pg.click('button:has-text("Add to log")')
+        pg.wait_for_selector('.pill:has-text("Promised by")')
+        check('promise logged and shown', 'Cheque after month end' in pg.inner_text('ul.log'))
+        pg.screenshot(path=os.path.join(SHOTS, 'customer.png'), full_page=True)
+
+        # Settings: UPI, reply-to, Udyam
+        pg.goto(BASE + f'/#/w/{wid}/settings'); pg.wait_for_selector('#rem-upi')
+        pg.fill('#rem-upi', 'raotraders@okbank'); pg.fill('#rem-reply', 'accounts@rao.example'); pg.fill('#rem-udyam', 'UDYAM-KA-03-0012345')
+        pg.click('section:has(#rem-upi) button:has-text("Save")'); pg.wait_for_selector('#toast:has-text("Saved")')
+        check('free plan told that automatic reminders need Pro', pg.is_visible('text=Automatic reminders need Pro or Business'))
+
+        # The customer's statement link works signed out and shows only their invoices
+        pg.goto(BASE + f'/#/w/{wid}/books/{bid}'); pg.wait_for_selector('#st-link')
+        url = pg.input_value('#st-link')
+        pub = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True).new_page(); watch(pub)
+        pub.goto(url); pub.wait_for_selector('h1:has-text("Rao Traders")')
+        txt = pub.inner_text('body')
+        check('statement shows open invoices and total', 'INV-1041' in txt and 'INV-1077' in txt and '92,000' in txt, txt[:200])
+        check('statement hides other customers', 'INV-1102' not in txt and 'Nova' not in txt)
+        check('statement has UPI pay button and QR', pub.get_attribute('a:has-text("Pay with UPI app")', 'href').startswith('upi://pay?pa=raotraders%40okbank') and pub.is_visible('img.qr'))
+        check('statement mentions MSME protection', '43B(h)' in txt)
+        check('statement fits a phone screen', pub.evaluate('document.documentElement.scrollWidth - innerWidth') <= 0)
+        pub.screenshot(path=os.path.join(SHOTS, 'statement_mobile.png'), full_page=True)
+
+        # Send the statement by email
+        pg.click('button:has-text("Email statement now")'); pg.wait_for_selector('#toast:has-text("Statement sent to accounts@sharma.example")')
+        m = [x for x in outbox() if x['to'] == 'accounts@sharma.example'][-1]
+        check('reminder email has the statement link and reply-to', url in m['text'] and m['replyTo'] == 'accounts@rao.example')
+
+        # Privacy: the uploaded file is not stored, only the columns we need
+        raw = subprocess.check_output(['node', os.path.join(R, 'pg-test-db.js'), 'dump', DBURL])
+        check('columns not needed (narration) never reach the server', NARRATION.encode() not in raw)
+
+        # Upgrade in test mode so a teammate can join
         pg.goto(BASE + f'/#/w/{wid}/billing'); pg.wait_for_selector('text=Test mode')
-        pg.click('button:has-text("Upgrade to Firm")'); pg.click('button:has-text("Simulate successful payment")')
-        pg.wait_for_selector('text=You are on Firm')
-        check('test-mode upgrade to Firm', True)
-        pg.goto(BASE + f'/#/w/{wid}'); pg.wait_for_selector('h1:has-text("Clients for")')
-        pg.click('button:has-text("Add client")'); pg.fill('#b-name', 'Mehta Foods'); pg.click('.dialog button:has-text("Add")')
-        pg.wait_for_selector('h1:has-text("Mehta Foods")')
-        check('second client allowed after upgrade', True)
+        pg.click('button:has-text("Upgrade to Business")'); pg.click('button:has-text("Simulate successful payment")')
+        pg.wait_for_selector('text=You are on Business')
+        check('test-mode upgrade to Business', True)
 
-        # Status on the board
-        pg.goto(BASE + f'/#/w/{wid}'); pg.wait_for_selector('select.status-sel')
-        pg.select_option('select[aria-label="Status for Kiran Textiles"]', 'received'); pg.wait_for_timeout(500)
-        pg.wait_for_selector('.statbar')
-        check('monthly status saved', '1' in pg.inner_text('.statbar button:nth-child(2) .v'))
-
-        # Explorer for Kiran Textiles: load a statement in the browser, save a merchant rule
-        pg.goto(BASE + f'/explorer.html?w={wid}&b={bid}')
-        pg.wait_for_selector('.hostbar a:has-text("Back to Kiran Textiles")')
-        check('explorer opens inside the book with no sample data', not pg.is_visible('#sample-banner') and pg.is_hidden('#dash'))
-        pg.set_input_files('#file', os.path.join(R, 'tracker_sep2026.xlsx')); pg.click('#process')
-        pg.wait_for_selector('#status.ok')
-        check('statement processed in browser', 'Imported 127' in pg.inner_text('#status'))
-        pg.fill('#q', 'rahul kumar'); pg.wait_for_timeout(400)
-        sel = pg.query_selector('select.cat-sel'); sel.select_option('transfer')
-        pg.wait_for_selector('#toast:not([hidden]) button'); pg.click('#toast button')
-        pg.wait_for_selector('.hostbar-status:has-text("Rules saved to this book")', timeout=5000)
-        check('merchant rule saved to the server', True)
-        pg.click('#exp-csv') if False else None
-        pg.screenshot(path=os.path.join(SHOTS, 'explorer_hosted.png'))
-        # PDF reading under the strict CSP (pdf.js loaded from same origin)
-        pg.set_input_files('#file', os.path.join(R, 'statement_aug2026.pdf')); pg.click('#process')
-        pg.wait_for_selector('#status.ok, #status.err', timeout=20000)
-        check('PDF statement reads under strict CSP', 'Imported 67' in pg.inner_text('#status'), pg.inner_text('#status')[:100])
-
-        # Reload: the rule comes back from the server and applies to a different month's statement
-        pg.reload(); pg.wait_for_selector('.hostbar')
-        pg.set_input_files('#file', os.path.join(R, 'other_bank_oct2026.csv')); pg.click('#process'); pg.wait_for_selector('#status.ok')
-        cats = pg.evaluate("() => window.__bte.S.ds.txns.filter(t => t.name === 'Rahul Kumar').map(t => t.cat)")
-        check('saved rule applies to next month after reload', cats and all(c == 'transfer' for c in cats), str(cats[:3]))
-
-        # Privacy: no statement content in the database
-        raw = subprocess.check_output(['node', os.path.join(R, 'pg-test-db.js'), 'dump', DBURL])  # every row of every table
-        leaks = [w for w in [b'UPI/DR', b'swiggy@ybl', b'ACME TECHNOLOGIES', b'MG ROAD', b'1,85,000', b'185000', b'Boundary'] if w in raw]
-        check('server database holds no statement lines, amounts or references', not leaks, str(leaks))
-        check('only the merchant name rule is stored', b'rahul kumar' in raw)
-
-        # Team: invite a staff member; they only see assigned clients
+        # Team: invite a staff member; they only see assigned customers
         pg.goto(BASE + f'/#/w/{wid}/team'); pg.wait_for_selector('#inv-email')
-        pg.fill('#inv-email', 'staff@firm.example'); pg.select_option('#inv-role', 'member'); pg.click('button:has-text("Send invitation")')
-        pg.wait_for_selector('td:has-text("staff@firm.example")')
+        pg.fill('#inv-email', 'staff@rao.example'); pg.select_option('#inv-role', 'member'); pg.click('button:has-text("Send invitation")')
+        pg.wait_for_selector('td:has-text("staff@rao.example")')
         staff_ctx = b.new_context(viewport={'width': 390, 'height': 844}, is_mobile=True, has_touch=True)
-        sp = staff_ctx.new_page()
-        sp.on('console', lambda m: csp_errors.append(m.text) if 'Content Security Policy' in m.text else None)
-        sp.goto(link('staff@firm.example', 'invite')); sp.wait_for_selector('text=You have been invited')
+        sp = staff_ctx.new_page(); watch(sp)
+        sp.goto(link('staff@rao.example', 'invite')); sp.wait_for_selector('text=You have been invited')
         sp.click('a:has-text("Create an account")')
-        sp.fill('#name', 'Vikram'); sp.fill('#email', 'staff@firm.example'); sp.fill('#password', 'ledger review 2026'); sp.click('button[type=submit]')
-        try: sp.wait_for_selector('h1:has-text("Clients for")', timeout=8000)
-        except Exception:
-            sp.screenshot(path=os.path.join(SHOTS, 'debug_staff.png')); print('DEBUG url', sp.url, '\n', sp.inner_text('body')[:600]); raise
-        check('invited staff joins without a separate email check', 'Rao & Associates' in sp.text_content('.dock'))
-        check('staff sees no clients until assigned', sp.is_visible('text=No clients assigned to you yet'))
+        sp.fill('#name', 'Vikram'); sp.fill('#email', 'staff@rao.example'); sp.fill('#password', 'collections team 2026'); sp.click('button[type=submit]')
+        sp.wait_for_selector('h1:has-text("Receivables")', timeout=8000)
+        check('staff sees no customers until assigned', sp.is_visible('text=No customers assigned to you yet'))
         check('staff has no billing or activity menu', not sp.is_visible('a:has-text("Billing")') and not sp.is_visible('a:has-text("Activity")'))
-        pg.goto(BASE + f'/#/w/{wid}/books/{bid}'); pg.wait_for_selector('text=Assigned staff')
+        pg.goto(BASE + f'/#/w/{wid}/books/{bid}'); pg.wait_for_selector('text=Who follows up')
         pg.check('label:has-text("Vikram") input'); pg.click('button:has-text("Save assignment")'); pg.wait_for_selector('#toast:has-text("Assignment saved")')
-        sp.reload(); sp.wait_for_selector('td.name a:has-text("Kiran Textiles")')
-        check('staff sees the assigned client only', not sp.is_visible('text=Mehta Foods'))
+        sp.reload(); sp.wait_for_selector('td.name a:has-text("Sharma Traders")')
+        check('staff sees the assigned customer only', not sp.is_visible('text=Nova Retail'))
         ow = sp.evaluate('document.documentElement.scrollWidth - innerWidth')
-        check('board fits a phone screen (table scrolls inside its box)', ow <= 0, f'{ow}px')
+        check('list fits a phone screen (table scrolls inside its box)', ow <= 0, f'{ow}px')
         sp.screenshot(path=os.path.join(SHOTS, 'board_mobile_staff.png'), full_page=True)
         r = sp.evaluate(f"async () => (await fetch('/api/w/{wid}/billing')).status")
         check('staff blocked from billing API', r == 403)
 
         # Activity log
-        pg.goto(BASE + f'/#/w/{wid}/activity'); pg.wait_for_selector('td:has-text("Opened a statement")')
+        pg.goto(BASE + f'/#/w/{wid}/activity'); pg.wait_for_selector('td:has-text("Imported invoices")')
         txt = pg.inner_text('table')
-        check('activity log records statement opens with counts only', 'Opened a statement' in txt and '127 rows, xlsx' in txt and 'Updated merchant rules' in txt)
+        check('activity log records imports, payments and emails', all(t in txt for t in ['4 new, 0 updated', 'Recorded a payment', 'Emailed a statement', 'Logged a payment promise']))
 
         # Two-step sign-in via the UI
         pg.goto(BASE + '/#/account'); pg.click('button:has-text("Set up two-step sign-in")')
@@ -150,19 +173,18 @@ try:
         check('two-step sign-in enabled, recovery codes shown once', len(pg.query_selector_all('.codes span')) == 10)
         pg.click('button:has-text("I saved them")')
         pg.click('.dk.me'); pg.click('.sheet button:has-text("Sign out")'); pg.wait_for_selector('h1:has-text("Sign in")')
-        pg.fill('#email', 'owner@firm.example'); pg.fill('#password', PW); pg.click('button[type=submit]')
+        pg.fill('#email', 'owner@rao.example'); pg.fill('#password', PW); pg.click('button[type=submit]')
         pg.wait_for_selector('h1:has-text("Two-step sign-in")')
         pg.fill('#code', totp(secret, time.time() + 30)); pg.click('button[type=submit]')
-        pg.wait_for_selector('h1:has-text("Clients for")')
+        pg.wait_for_selector('h1:has-text("Receivables")')
         check('sign-in now needs the authenticator code', True)
-        pg.screenshot(path=os.path.join(SHOTS, 'board_desktop.png'))
 
         # Operator console (owner email is listed as operator and now has MFA)
         pg.goto(BASE + '/#/ops'); pg.wait_for_selector('h1:has-text("Operator console")')
-        check('operator console shows MRR and workspaces', 'Rao & Associates' in pg.inner_text('table') and '₹2,499' in pg.inner_text('.main'))
-        check('operator view has no client names', 'Kiran Textiles' not in pg.inner_text('.main'))
+        check('operator console shows MRR and workspaces', 'Rao Traders' in pg.inner_text('table') and '₹2,499' in pg.inner_text('.main'))
+        check('operator view has no customer names', 'Sharma Traders' not in pg.inner_text('.main'))
 
-        check('no Content Security Policy violations or page errors', not csp_errors, '; '.join(csp_errors[:3]))
+        check('no Content Security Policy violations or page errors', not errors, '; '.join(errors[:3]))
         b.close()
 finally:
     srv.send_signal(signal.SIGTERM); srv.wait(5)

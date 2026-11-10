@@ -4,6 +4,8 @@ const express = require('express');
 const cfg = require('./config');
 const sec = require('./security');
 const { loadWorkspace, outbox } = require('./support');
+const QRCode = require('qrcode');
+const col = require('./collections');
 
 function createApp(db) {
   const app = express();
@@ -18,6 +20,8 @@ function createApp(db) {
   // Webhook first: it needs the unparsed body and is authenticated by its HMAC signature, not a session.
   app.post('/api/billing/webhook', express.raw({ type: '*/*', limit: '256kb' }), async (req, res, next) => { billing.webhook(req, res).catch(next); });
 
+  // An invoice import carries up to 5000 rows; every other request stays small.
+  app.use('/api/w/:wid/import', express.json({ limit: '3mb' }));
   app.use('/api', sec.globalLimiter, express.json({ limit: '300kb' }), sec.sessionLoader(db));
   app.use('/api', async (req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
   // Auth entry points have no session token yet; they still require a same-origin request.
@@ -33,7 +37,23 @@ function createApp(db) {
   const wsRouter = require('./routes/workspace')(db, auth);
   app.use('/api/w/:wid', sec.requireAuth, loadWorkspace(db), wsRouter, billing.workspaceRouter);
 
+  // A customer's statement, opened from the link in a reminder. No login: the signed token is the key.
+  app.get('/api/public/statement/:token', async (req, res, next) => {
+    try {
+      sec.limit('statement:' + req.ip, 60, 600e3);
+      const b = await col.bookByToken(db, req.params.token);
+      const ws = b && await db.prepare('SELECT * FROM workspaces WHERE id = ? AND suspended_at IS NULL').get(b.workspace_id);
+      if (!ws) return res.status(404).json({ error: 'This link is no longer valid. Ask the sender for a new one.', code: 'not_found' });
+      const st = col.statement(await col.openInvoices(db, b.id));
+      const upi = st.total ? col.upiLink(ws, st.total, `${b.name.slice(0, 30)} statement`) : null;
+      res.setHeader('X-Robots-Tag', 'noindex');
+      res.json({ company: ws.name, customer: b.name, today: col.today(), udyam: ws.udyam || null, contact: ws.reply_to || null, ...st, upi,
+        qr: upi ? await QRCode.toString(upi, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' }) : null });
+    } catch (e) { next(e); }
+  });
+
   if (!cfg.isProd) app.get('/api/dev/outbox', (req, res) => res.json({ mail: outbox }));
+  if (!cfg.isProd) app.get('/api/dev/tick', async (req, res, next) => { try { res.json({ sent: await col.remindTick(db, { force: true }) }); } catch (e) { next(e); } });
   // /livez never touches the database: point uptime pingers here so the free database can still sleep.
   app.get('/livez', (req, res) => res.json({ ok: true }));
   app.get('/healthz', async (req, res) => { try { await db.query('SELECT 1'); res.json({ ok: true, db: true }); } catch { res.status(503).json({ ok: false, db: false }); } });
