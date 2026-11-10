@@ -871,13 +871,21 @@ async function pageSettings(info) {
     try { await api('PATCH', `/api/w/${wid}`, { remindersOn: on.checked, reminderDays: list, replyTo: reply.value, upiId: upi.value, udyam: udyam.value }); G.wsCache.clear(); toast('Saved.'); }
     catch (e) { showErr(err, e); }
   }));
+  const runNow = h('button', { class: 'btn', id: 'rem-run' }, 'Send due reminders now');
+  runNow.addEventListener('click', busy(runNow, async () => {
+    try {
+      const r = await api('POST', `/api/w/${wid}/reminders/run`, {});
+      toast(r.sent ? `Sent ${r.sent} reminder${r.sent === 1 ? '' : 's'}. Each customer’s follow-ups show it.` : 'No customer is due a reminder today. One goes out when an open invoice is exactly one of these days from its due date, once a day per customer.');
+    } catch (e) { toast(e.message, true); }
+  }));
   const col = h('section', { class: 'panel stack' }, h('h2', null, 'Reminders and payments'), err,
     h('label', { class: 'row', for: 'rem-on' }, on, 'Email statements to customers automatically'),
     info.plan.id === 'free' ? h('p', { class: 'small muted', style: 'margin:0' }, 'Automatic reminders need Pro or Business. On Free you can still email a statement from each customer’s page. ', h('a', { href: `#/w/${wid}/billing` }, 'See plans')) : null,
     field('Send on these days', days, 'Days from the due date: -3 is three days before, 7 is a week late. Sent between 9 am and 7 pm, at most once a day per customer.'),
     h('div', { class: 'grid2' }, field('Reply-to email', reply, 'Customer replies go here.'), field('UPI ID', upi, 'Shown as a pay button and QR code on statements.')),
     field('Udyam number (optional)', udyam, 'If you are a registered MSME, reminders mention the 45-day payment rule.'),
-    h('div', null, saveCol));
+    h('div', { class: 'row' }, saveCol, info.plan.id === 'free' ? null : runNow),
+    info.plan.id === 'free' ? null : h('p', { class: 'tiny faint', style: 'margin:0' }, 'Runs today’s automatic reminders straight away, outside the 9 am–7 pm window. Save your changes first.'));
   return h('div', { class: 'stack' }, h('div', { class: 'page-head' }, h('h1', null, 'Workspace settings')),
     h('section', { class: 'panel stack' }, field('Workspace name', name), h('div', null, save)), col, sec, del);
 }

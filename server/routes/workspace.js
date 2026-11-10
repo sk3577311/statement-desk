@@ -5,7 +5,7 @@ const C = require('../crypto');
 const { httpError, limit } = require('../security');
 const { PLANS, effectivePlan, usage, ROLE_RANK, can, need, bookFor, audit, sendMail } = require('../support');
 
-const { today, daysLate, rupees, linkUrl, sendReminder, parseDays } = require('../collections');
+const { today, daysLate, rupees, linkUrl, sendReminder, parseDays, remindTick } = require('../collections');
 
 module.exports = function workspaceRoutes(db, auth) {
   const r = require('../router')();
@@ -308,6 +308,18 @@ module.exports = function workspaceRoutes(db, auth) {
     await activity(db, book.id, req.user.id, 'promise', 'Promise cleared');
     await audit(db, req, 'book.promise_cleared', { target: book.id });
     res.json({ ok: true });
+  });
+
+  // Runs today's automatic reminders for this workspace now, ignoring the 9 am–7 pm window. Same rules as the timer.
+  r.post('/reminders/run', need('workspace.update'), async (req, res) => {
+    parse(z.object({}).strict(), req.body);
+    if (!req.user.email_verified_at) throw httpError(403, 'Confirm your email before sending reminders.', 'unverified');
+    if (effectivePlan(req.ws).id === 'free') throw httpError(403, 'Automatic reminders need Pro or Business.', 'plan_limit');
+    if (!req.ws.reminders_on) throw httpError(400, 'Turn on automatic reminders and save first.', 'reminders_off');
+    limit('remind-run:' + req.ws.id, 10, 86400e3);
+    const sent = await remindTick(db, { force: true, ws: req.ws });
+    await audit(db, req, 'reminders.run', { meta: { sent } });
+    res.json({ sent });
   });
 
   r.post('/books/:bid/remind', need('books.update'), async (req, res) => {

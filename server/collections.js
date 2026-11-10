@@ -62,12 +62,13 @@ const parseDays = s => [...new Set(String(s || '').split(',').map(x => parseInt(
 // Automatic reminders. Runs hourly and at start-up; sends only 9:00–19:00 India time, at most once a day per customer,
 // when an open invoice is exactly one of the workspace's reminder days past its due date (negative = before it is due).
 // ponytail: one pass over every workspace with reminders on; batch per workspace if this grows past a few thousand customers.
-async function remindTick(db, { now = Date.now(), force = false } = {}) {
+// `ws` limits the run to one workspace (the owner's "Send due reminders now" button).
+async function remindTick(db, { now = Date.now(), force = false, ws: only = null } = {}) {
   const hour = new Date(now + 5.5 * 3600e3).getUTCHours();
   if (!force && (hour < 9 || hour >= 19)) return 0;
   const on = today(now);
   let sent = 0;
-  for (const ws of await db.prepare('SELECT * FROM workspaces WHERE reminders_on AND suspended_at IS NULL').all()) {
+  for (const ws of only ? [only] : await db.prepare('SELECT * FROM workspaces WHERE reminders_on AND suspended_at IS NULL').all()) {
     if (effectivePlan(ws).id === 'free') continue; // automatic reminders are a paid feature (the trial counts)
     const days = new Set(parseDays(ws.reminder_days));
     const due = await db.prepare(`SELECT DISTINCT b.* FROM books b JOIN invoices i ON i.book_id = b.id

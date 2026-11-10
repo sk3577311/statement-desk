@@ -364,6 +364,25 @@ test('reminders: manual send needs an email; automatic ones respect plan, days, 
   assert.equal(await sentTo(), before, 'paid up: nothing to remind');
 });
 
+test('send due reminders now: owner runs today’s reminders for one workspace only', async () => {
+  const c = await account('runnow@example.com'), other = await account('runnow-other@example.com');
+  const run = (who, ws = who.ws) => who.post(`/api/w/${ws}/reminders/run`, {});
+  const b = (await c.post(`/api/w/${c.ws}/books`, { name: 'Due Today', contactEmail: 'ap@duetoday.example' })).data.id;
+  await inv(c, b, 'R-1', 100000, -1);
+  assert.equal((await run(c)).data.code, 'plan_limit', 'Free plan');
+  await sql('UPDATE workspaces SET trial_ends_at = $1 WHERE id = ANY($2)', [Math.floor(Date.now() / 1000) + 86400, [c.ws, other.ws]]);
+  assert.equal((await run(c)).data.code, 'reminders_off');
+  await c.patch(`/api/w/${c.ws}`, { remindersOn: true, reminderDays: [1] });
+  assert.equal((await run(other, c.ws)).status, 404, 'another company cannot run mine');
+  const ob = (await other.post(`/api/w/${other.ws}/books`, { name: 'Theirs', contactEmail: 'ap@theirs.example' })).data.id;
+  await inv(other, ob, 'T-1', 100000, -1);
+  await other.patch(`/api/w/${other.ws}`, { remindersOn: true, reminderDays: [1] });
+  assert.equal((await run(c)).data.sent, 1);
+  assert.equal((await outbox()).filter(x => x.to === 'ap@theirs.example').length, 0, 'only my workspace');
+  assert.equal((await run(c)).data.sent, 0, 'once a day per customer');
+  assert.ok((await c.get(`/api/w/${c.ws}/audit`)).data.events.some(e => e.action === 'reminders.run'));
+});
+
 test('roles: invites, member sees only assigned customers, viewer is read-only, admin limits', async () => {
   const owner = await account('owner@example.com');
   const subId = (await owner.post(`/api/w/${owner.ws}/billing/checkout`, { plan: 'firm' })).data.subscriptionId;
