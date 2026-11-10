@@ -38,7 +38,7 @@ module.exports = function workspaceRoutes(db, auth) {
     const set = { reminders_on: b.remindersOn, reminder_days: b.reminderDays && parseDays(b.reminderDays.join(',')).join(','), reply_to: b.replyTo, upi_id: b.upiId, udyam: b.udyam };
     const keys = Object.keys(set).filter(k => set[k] !== undefined);
     if (keys.length) {
-      // column names come from the fixed list above, never from the request
+      // nosemgrep: javascript.express.security.injection.tainted-sql-string.tainted-sql-string -- column names come from the fixed list above, never from the request; values are parameters
       await db.prepare(`UPDATE workspaces SET ${keys.map(k => `${k} = ?`).join(', ')} WHERE id = ?`).run(...keys.map(k => set[k] === '' && k !== 'reminder_days' ? null : set[k]), req.ws.id);
       await audit(db, req, 'workspace.collections_settings', { meta: { changed: keys } });
     }
