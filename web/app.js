@@ -102,7 +102,7 @@ async function apiRaw(method, url, body) {
   return data;
 }
 let toastT;
-function toast(msg, bad) { const t = document.getElementById('toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 3500); }
+function toast(msg, bad) { const t = document.getElementById('toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, Math.max(3500, msg.length * 60)); }
 function dialog(title, body, actions) {
   const prev = document.activeElement;
   const close = () => { wrap.remove(); prev?.focus?.(); };
@@ -875,7 +875,10 @@ async function pageSettings(info) {
   runNow.addEventListener('click', busy(runNow, async () => {
     try {
       const r = await api('POST', `/api/w/${wid}/reminders/run`, {});
-      toast(r.sent ? `Sent ${r.sent} reminder${r.sent === 1 ? '' : 's'}. Each customer’s follow-ups show it.` : 'No customer is due a reminder today. One goes out when an open invoice is exactly one of these days from its due date, once a day per customer.');
+      const k = r.skipped || {}, why = [[k.emailedToday, 'already emailed today (Email statement now counts)'], [k.notADay, `no unpaid invoice exactly ${w.reminderDays.join(', ')} days from its due date`], [k.noEmail, 'no email'], [k.paused, 'paused'], [k.promised, 'promised to pay later']]
+        .filter(([n]) => n).map(([n, t]) => `${n} ${t}`).join('; ');
+      const head = r.sent ? `Sent ${r.sent} reminder${r.sent === 1 ? '' : 's'}; each customer’s follow-ups show it.` : r.owing ? 'Nothing sent.' : 'Nothing sent: no customer has an unpaid invoice.';
+      toast(why ? `${head} Skipped: ${why}.` : head);
     } catch (e) { toast(e.message, true); }
   }));
   const col = h('section', { class: 'panel stack' }, h('h2', null, 'Reminders and payments'), err,

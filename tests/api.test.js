@@ -379,7 +379,9 @@ test('send due reminders now: owner runs today’s reminders for one workspace o
   await other.patch(`/api/w/${other.ws}`, { remindersOn: true, reminderDays: [1] });
   assert.equal((await run(c)).data.sent, 1);
   assert.equal((await outbox()).filter(x => x.to === 'ap@theirs.example').length, 0, 'only my workspace');
-  assert.equal((await run(c)).data.sent, 0, 'once a day per customer');
+  const again = (await run(c)).data;
+  assert.equal(again.sent, 0, 'once a day per customer');
+  assert.deepEqual(again.skipped, { noEmail: 0, paused: 0, promised: 0, emailedToday: 1, notADay: 0 });
   assert.ok((await c.get(`/api/w/${c.ws}/audit`)).data.events.some(e => e.action === 'reminders.run'));
 });
 

@@ -318,8 +318,18 @@ module.exports = function workspaceRoutes(db, auth) {
     if (!req.ws.reminders_on) throw httpError(400, 'Turn on automatic reminders and save first.', 'reminders_off');
     limit('remind-run:' + req.ws.id, 10, 86400e3);
     const sent = await remindTick(db, { force: true, ws: req.ws });
+    // Why the rest were skipped (counts only), so a test run that sends nothing explains itself.
+    const on = today(), days = new Set(parseDays(req.ws.reminder_days)), skipped = { noEmail: 0, paused: 0, promised: 0, emailedToday: 0, notADay: 0 };
+    const owing = await db.prepare('SELECT DISTINCT b.* FROM books b JOIN invoices i ON i.book_id = b.id WHERE b.workspace_id = ? AND b.archived_at IS NULL AND i.paid < i.amount').all(req.ws.id);
+    for (const b of owing) {
+      if (!b.contact_email) skipped.noEmail++;
+      else if (b.reminders_paused) skipped.paused++;
+      else if (b.promise_on && b.promise_on >= on) skipped.promised++;
+      else if (b.last_reminded_on === on) skipped.emailedToday++;
+      else if (!(await db.prepare('SELECT due_on FROM invoices WHERE book_id = ? AND paid < amount').all(b.id)).some(i => days.has(daysLate(i.due_on, on)))) skipped.notADay++;
+    }
     await audit(db, req, 'reminders.run', { meta: { sent } });
-    res.json({ sent });
+    res.json({ sent, owing: owing.length, skipped });
   });
 
   r.post('/books/:bid/remind', need('books.update'), async (req, res) => {
