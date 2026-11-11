@@ -715,3 +715,36 @@ tr.paid td{color:var(--ink-3); text-decoration:line-through; text-decoration-col
 @media print{.no-print{display:none !important} .stmt{padding:0} .stmt-pay .btn{display:none}}
 .stmt td,.stmt th{white-space:nowrap}
 @media (max-width:480px){.stmt th:nth-child(2),.stmt td:nth-child(2),.stmt th:nth-child(3),.stmt td:nth-child(3){display:none}}
+
+/* ---------- receivables desk: undo toast, today queue, forecast, case pack, motion */
+.toast{display:flex; gap:14px; align-items:center}
+.toast-act{background:none; border:0; color:inherit; font:inherit; font-weight:600; text-decoration:underline; cursor:pointer; padding:0}
+.banner.go{color:inherit; text-decoration:none} .banner.go b{margin-left:auto; color:var(--accent)}
+.banner.bad{background:var(--debit-soft); border-color:color-mix(in srgb,var(--debit) 25%,transparent)}
+.statbar.static{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+.statbar .v{font-variant-numeric:tabular-nums}
+.nowrap{white-space:nowrap}
+.q-wrap{display:grid; grid-template-columns:minmax(0,1fr) 300px; gap:24px; align-items:start}
+@media (max-width:860px){.q-wrap{grid-template-columns:1fr}}
+.q-stage{display:grid}
+.q-stage > *{grid-area:1/1}
+.q-card{background:var(--surface); border:1px solid var(--line); border-radius:calc(var(--r)*2); padding:22px; display:grid; gap:14px; box-shadow:0 10px 30px rgba(0,0,0,.06); touch-action:pan-y; user-select:none}
+.q-card.gone{pointer-events:none}
+.q-card h2{margin:0; font-size:1.5rem} .q-card h2 a{color:inherit; text-decoration:none}
+.q-card[data-swipe="call"]{box-shadow:inset 0 0 0 2px var(--credit)} .q-card[data-swipe="skip"]{box-shadow:inset 0 0 0 2px var(--ink-3)}
+.q-fig{display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px} .q-fig > div{display:grid; gap:2px} .q-fig b{font-size:1.2rem}
+.q-acts{display:grid; grid-template-columns:repeat(3,1fr); gap:8px} .q-acts .btn{justify-content:center; gap:8px} .q-acts kbd{opacity:.7}
+.q-done{text-align:left}
+.q-next{list-style:none; margin:0; padding:0; display:grid; gap:1px; background:var(--line); border:1px solid var(--line); border-radius:var(--r); overflow:hidden}
+.q-next li{background:var(--surface); padding:10px 12px; display:grid; grid-template-columns:1fr auto; gap:2px 8px} .q-next li .small{grid-column:1}
+.q-next li b{grid-row:1; grid-column:2}
+@media (hover:none){.no-touch{display:none}}
+.fc{display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:12px; height:220px; align-items:end}
+.fc-col{display:grid; grid-template-rows:auto 1fr auto auto; height:100%; gap:4px; text-align:center}
+.fc-bar{align-self:end; background:var(--accent); border-radius:var(--r) var(--r) 0 0; min-height:2px}
+.fc-col.later .fc-bar{background:var(--ink-3); opacity:.5}
+@media (prefers-reduced-motion:no-preference){.fc-bar{animation:grow .6s var(--ease) both} @keyframes grow{from{transform:scaleY(0); transform-origin:bottom}}}
+.case .stmt-in{display:grid; gap:18px}
+.case h2{font-size:1rem; margin:0}
+@media print{.case .panel{border:1px solid #ccc; box-shadow:none} .case td,.case th{white-space:normal}}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.16s}

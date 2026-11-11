@@ -566,3 +566,75 @@ test('input hardening: malformed JSON, oversized body, non-JSON content type', a
   const x = await c.post(`/api/w/${c.ws}/books`, { name: '<img src=x onerror=alert(1)>' });
   assert.equal(x.status, 200, 'stored as text; the UI must escape it');
 });
+
+test('receivables desk: today queue, credit limits, GST and MSME interest, insights, undo, tenant isolation', async () => {
+  const c = await account('desk@example.com'), other = await account('desk-other@example.com');
+  await c.patch(`/api/w/${c.ws}`, { udyam: 'UDYAM-MH-01-0007777' });
+  const mk = async (name, extra) => (await c.post(`/api/w/${c.ws}/books`, { name, ...extra })).data.id;
+  const late = await mk('Late Ltd'), gst = await mk('Old Bill Co'), limit = await mk('Big Buyer', { creditLimit: 100000 }), fine = await mk('On Time');
+  await inv(c, late, 'LT-1', 10000000, -30, -60);   // ₹1,00,000, 30 days late
+  await inv(c, gst, 'GB-1', 500000, -40, -160);     // 160 days old: GST credit lapses at 180, 40 days late
+  await inv(c, limit, 'BB-1', 500000, 10);          // ₹5,000 against a ₹1,000 limit, not due yet
+  await inv(c, fine, 'OT-1', 100000, 10);
+  const r = (await c.get(`/api/w/${c.ws}/books`)).data, by = Object.fromEntries(r.books.map(b => [b.name, b]));
+  assert.deepEqual(r.queue, [limit, gst, late], 'stop supply, then GST deadline, then overdue; not-due customers left out');
+  assert.equal(by['Big Buyer'].stop, 'limit'); assert.equal(by['Big Buyer'].creditLimit, 100000);
+  assert.equal(by['Old Bill Co'].gstBy, day(20)); assert.equal(by['Late Ltd'].stop, null);
+  await c.patch(`/api/w/${c.ws}/books/${late}`, { creditLimit: null });
+  // statement: MSME interest (16.5% = 3 × 5.5% bank rate, compounded monthly from day 46 or the due date) and the GST line
+  const b = (await c.get(`/api/w/${c.ws}/books/${late}`)).data;
+  assert.equal(b.invoices[0].interest, 135604); assert.equal(b.msmeRate, 16.5);
+  const s = (await new Client().get('/api/public/statement/' + tokenOf(b.statementUrl))).data;
+  assert.equal(s.interest, 135604);
+  const g = (await new Client().get('/api/public/statement/' + tokenOf((await c.get(`/api/w/${c.ws}/books/${gst}`)).data.statementUrl))).data;
+  assert.equal(g.lines[0].gstBy, day(20));
+  // a call takes the customer off today's list
+  await c.post(`/api/w/${c.ws}/books/${limit}/activities`, { kind: 'call', text: 'Spoke to accounts' });
+  await c.post(`/api/w/${c.ws}/books/${gst}/activities`, { kind: 'whatsapp' });
+  assert.deepEqual((await c.get(`/api/w/${c.ws}/books`)).data.queue, [late]);
+  assert.equal((await c.get(`/api/w/${c.ws}/books/${gst}`)).data.activities[0].text, 'Reminder sent on WhatsApp');
+  // payments return their ids so the browser can undo
+  const p = (await c.post(`/api/w/${c.ws}/books/${fine}/payments`, { amount: 40000, paidOn: day(), note: 'Bank UTR123456' })).data;
+  assert.equal(p.payments.length, 1);
+  const oi = (await c.get(`/api/w/${c.ws}/open-invoices`)).data;
+  assert.equal(oi.invoices.length, 4); assert.deepEqual(oi.refs, ['Bank UTR123456']);
+  assert.equal((await c.del(`/api/w/${c.ws}/books/${fine}/payments/${p.payments[0]}`)).status, 200);
+  const ins = (await c.get(`/api/w/${c.ws}/insights`)).data;
+  assert.equal(ins.scope, 'all');
+  assert.equal(ins.weeks.reduce((a, x) => a + x, 0) + ins.later, 10000000 + 500000 + 500000 + 100000, 'every rupee owed lands in some week');
+  // another company sees none of it
+  for (const u of ['/open-invoices', '/insights']) assert.equal((await other.get(`/api/w/${c.ws}${u}`)).status, 404);
+  const mine = (await other.get(`/api/w/${other.ws}/open-invoices`)).data;
+  assert.deepEqual([mine.invoices, mine.refs], [[], []]);
+  assert.equal((await other.patch(`/api/w/${other.ws}/books/${late}`, { creditLimit: 5 })).status, 404);
+});
+
+test('statement link replies: promise, dispute, paid; validated, logged, rate limited by customer, in the digest', async () => {
+  const c = await account('replies@example.com');
+  const bid = (await c.post(`/api/w/${c.ws}/books`, { name: 'Replying Buyer' })).data.id;
+  await inv(c, bid, 'RB-1', 300000, -5);
+  const url = '/api/public/statement/' + tokenOf((await c.get(`/api/w/${c.ws}/books/${bid}`)).data.statementUrl) + '/reply', pub = new Client();
+  assert.equal((await pub.post(url, { kind: 'promise', on: day(5) }, { origin: 'https://evil.example' })).status, 403, 'cross-origin refused');
+  assert.equal((await pub.post('/api/public/statement/nonsense/reply', { kind: 'promise', on: day(5) })).status, 404);
+  assert.equal((await pub.post(url, { kind: 'promise', on: day(200) })).status, 400, 'within 90 days');
+  assert.equal((await pub.post(url, { kind: 'dispute', invoice: 'NOT-MINE', note: 'wrong rate' })).status, 400, 'only invoices on the statement');
+  assert.equal((await pub.post(url, { kind: 'paid', utr: 'x; drop', amount: 300000, on: day() })).status, 400);
+  assert.equal((await pub.post(url, { kind: 'paid', utr: 'ABC123456789', amount: 300000, on: day(1) })).status, 400, 'not in the future');
+  assert.equal((await pub.post(url, { kind: 'promise', on: day(5), note: 'cheque' })).status, 200);
+  assert.equal((await pub.post(url, { kind: 'dispute', invoice: 'RB-1', note: 'Rate differs from PO' })).status, 200);
+  assert.equal((await pub.post(url, { kind: 'paid', utr: 'ABC123456789', amount: 300000, on: day() })).status, 200);
+  const d = (await c.get(`/api/w/${c.ws}/books/${bid}`)).data;
+  assert.equal(d.book.promiseOn, day(5));
+  assert.deepEqual(d.activities.slice(0, 3).map(a => [a.kind, a.by]), [['customer', 'Customer'], ['customer', 'Customer'], ['promise', 'Customer']]);
+  assert.match(d.activities[0].text, /reference ABC123456789/);
+  const ev = (await c.get(`/api/w/${c.ws}/audit`)).data.events.filter(e => e.action === 'statement.reply');
+  assert.equal(ev.length, 3); assert.ok(!JSON.stringify(ev).includes('ABC123456789'), 'audit holds only the kind');
+  for (let i = 0; i < 7; i++) await pub.post(url, { kind: 'promise', on: day(6) });
+  assert.equal((await pub.post(url, { kind: 'promise', on: day(6) })).status, 429, 'ten replies a day per customer');
+  // morning digest goes to the owner with the replies and today's list
+  await (await fetch(BASE + '/api/dev/tick')).json();
+  const m = (await outbox()).filter(x => x.to === 'replies@example.com' && /to call today/.test(x.subject)).pop();
+  assert.ok(m, 'digest sent'); assert.match(m.text, /Replying Buyer: Customer disputed invoice RB-1/); assert.match(m.text, /#\/w\/.+\/today/);
+  await c.patch(`/api/w/${c.ws}`, { digestOn: false });
+  assert.equal((await c.get(`/api/w/${c.ws}`)).data.workspace.digestOn, false);
+});

@@ -185,6 +185,11 @@ CREATE TABLE activities (
 );
 CREATE INDEX activities_book ON activities(book_id, id);
 ` },
+  { id: 5, name: 'receivables_desk', sql: `
+ALTER TABLE books ADD COLUMN credit_limit BIGINT CHECK (credit_limit > 0);
+ALTER TABLE workspaces ADD COLUMN digest_on BOOLEAN NOT NULL DEFAULT true, ADD COLUMN last_digest_on TEXT;
+ALTER TABLE activities ADD COLUMN due_on TEXT;
+` },
 ];
 
 // SQL is written with ? placeholders; Postgres wants $1, $2, ... (no query here contains a literal ?).

@@ -6,7 +6,7 @@ const { spawn, execFileSync } = require('node:child_process');
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
 
 test('demo seed: owner, staff and viewer can sign in and see what their role allows', async () => {
-  const testDb = require('./pg-test-db'), dbUrl = await testDb.create(), PORT = 3980 + Math.floor(Math.random() * 15), BASE = `http://127.0.0.1:${PORT}`;
+  const testDb = require('./pg-test-db'), dbUrl = await testDb.create(), PORT = 4000 + Math.floor(Math.random() * 90), BASE = `http://127.0.0.1:${PORT}`;
   const env = { ...process.env, NODE_ENV: 'test', DATABASE_URL: dbUrl, APP_URL: BASE, PORT: String(PORT), SCRYPT_N: '16384', IP_LIMIT_SCALE: '50' };
   const script = path.join(__dirname, '..', 'scripts', 'seed-demo.js');
   const out = execFileSync(process.execPath, [script], { env }).toString();

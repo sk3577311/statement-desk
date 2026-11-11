@@ -55,6 +55,15 @@ npm run test:e2e       # browser journey (Python Playwright + Chromium + openpyx
 | Import | Tally "Bills Receivable" / outstanding export or any Excel/CSV with customer, invoice, dates and amount. Preview before saving; re-importing updates balances and closes invoices that are no longer listed |
 | Customer page | Invoices, payments (oldest-first or per invoice, undo), follow-up log (note, call, promise), statement link, reminder pause, assignment |
 | Reminders | Scheduled emails with the statement link; reply-to set per workspace; logged on the customer |
+| Today | Ranked call list: broken promises, promises due today, stop-supply, GST deadlines, then most overdue. Keys 1/2/3 or swipe for Called / Promise / Skip |
+| Command bar | Ctrl+K / ⌘K: "pay 30k kiran", "call nova", "promise mehta 20 nov", "wa kiran"; amounts in k, L, cr. Payments can be undone from the toast |
+| Bank matching | Excel/CSV bank statement read in the browser; credits matched by name, invoice number and amount, confirmed in one click; references already recorded are flagged |
+| Statement replies | On their link the customer can promise a date, report a payment with its UTR, or question an invoice; each lands in the follow-up log |
+| Morning digest | 9 am email to owners: money due, promises due today, customer replies, who to call |
+| GST and MSME | Invoices 150–179 days old flagged (CGST Rule 37, 180 days). With a Udyam number: interest at 3× the RBI bank rate (`RBI_BANK_RATE`, default 5.5), compounded monthly, and a printable Samadhaan case pack |
+| Credit limits | Per customer; over the limit or 60 days late shows "Hold supply" |
+| WhatsApp | Opens the user's own WhatsApp with the reminder and statement link typed in, and logs it |
+| Forecast | Cash expected over the next 4 weeks from promises and each customer's usual lateness; payment habits (days late, promises kept) |
 | Sign-up / sign-in | Email confirmation required; no account enumeration; scrypt password hashing; common and email-based passwords refused |
 | Sessions | Server-side, random 256-bit tokens stored hashed; `HttpOnly`, `SameSite=Lax`, `Secure` + `__Host-` prefix on HTTPS; 12 h idle / 7 day max; list and revoke devices |
 | Two-step sign-in | TOTP, recovery codes, replay protection; owners can require it for the whole workspace; secrets encrypted at rest (AES-256-GCM) |
@@ -86,7 +95,7 @@ General notes: the app is one Node process on Postgres. Rate limits and the remi
 - **Validate demand.** Show the board and a statement link to 10 distributors, wholesalers or agencies who chase payments. Ask what they use today (Tally + WhatsApp + Excel, usually) and whether ₹499 / ₹2,499 is plausible.
 - **Legal pages.** Add your legal entity name, a grievance contact for the DPDP Act, and have a lawyer review the privacy policy and terms. You are now a processor of your customers' invoice data.
 - **GST.** GST tax invoices are not generated here. Check with a CA.
-- **Not built:** WhatsApp or SMS reminders, Tally live sync, payment-gateway links per invoice, credit notes, multi-currency, CAPTCHA, passkeys/SSO, plan switching without cancelling, GST invoices, multi-instance scaling, an independent security review.
+- **Not built:** automatic WhatsApp (needs a Meta WhatsApp Business account; today's button opens the user's own WhatsApp with the reminder typed in) or SMS reminders, bank feeds (bank statements are matched from a downloaded file), Tally live sync, payment-gateway links per invoice, credit notes, multi-currency, CAPTCHA, passkeys/SSO, plan switching without cancelling, GST invoices, multi-instance scaling, an independent security review.
 
 ## Layout
 

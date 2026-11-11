@@ -39,6 +39,7 @@ Turn on two-step sign-in on **GitHub, Render, Neon, Resend** and, later, **Razor
    - `MAIL_FROM`: `Statement Desk <onboarding@resend.dev>` for now, later an address on your verified domain
    - `OPERATOR_EMAILS`: your personal email
    - Razorpay fields: leave empty for now. Payments stay switched off in production until you fill them.
+   - Optional `RBI_BANK_RATE`: the RBI bank rate in percent (default 5.5). MSME interest is three times this; update it when the RBI changes the rate.
 3. Click **Apply**. The first deploy waits for GitHub CI to pass.
 4. Open **Environment** for the service. Copy `APP_ENCRYPTION_KEY` (generated for you) into your password manager. If it is lost, every user's two-step sign-in stops working.
 

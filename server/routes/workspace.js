@@ -5,7 +5,7 @@ const C = require('../crypto');
 const { httpError, limit } = require('../security');
 const { PLANS, effectivePlan, usage, ROLE_RANK, can, need, bookFor, audit, sendMail } = require('../support');
 
-const { today, daysLate, rupees, linkUrl, sendReminder, parseDays, remindTick } = require('../collections');
+const { today, daysLate, addDays, rupees, linkUrl, sendReminder, parseDays, remindTick, board, statement } = require('../collections');
 
 module.exports = function workspaceRoutes(db, auth) {
   const r = require('../router')();
@@ -18,14 +18,14 @@ module.exports = function workspaceRoutes(db, auth) {
   r.get('/', async (req, res) => {
     const w = req.ws, plan = effectivePlan(w);
     res.json({ workspace: { id: w.id, name: w.name, kind: w.kind, createdAt: w.created_at, requireMfa: !!w.require_mfa,
-      remindersOn: !!w.reminders_on, reminderDays: parseDays(w.reminder_days), replyTo: w.reply_to || '', upiId: w.upi_id || '', udyam: w.udyam || '' }, role: req.role, plan, usage: await usage(db, w.id),
+      remindersOn: !!w.reminders_on, reminderDays: parseDays(w.reminder_days), replyTo: w.reply_to || '', upiId: w.upi_id || '', udyam: w.udyam || '', digestOn: !!w.digest_on }, role: req.role, plan, usage: await usage(db, w.id),
       permissions: Object.fromEntries(['workspace.update', 'workspace.delete', 'workspace.security', 'members.manage', 'books.create', 'books.archive', 'books.assign', 'audit.read', 'billing.read', 'billing.manage', 'books.update', 'invoices.import'].map(p => [p, can(req.role, p)])) });
   });
 
   r.patch('/', need('workspace.update'), async (req, res) => {
     const b = parse(z.object({
       name: z.string().trim().min(1).max(80).optional(), requireMfa: z.boolean().optional(),
-      remindersOn: z.boolean().optional(),
+      remindersOn: z.boolean().optional(), digestOn: z.boolean().optional(),
       reminderDays: z.array(z.number().int().min(-30).max(365)).max(12).optional(),
       replyTo: z.string().trim().max(254).email().or(z.literal('')).optional(),
       upiId: z.string().trim().max(100).regex(/^([\w.-]{2,256}@[a-zA-Z]{2,64})?$/, 'A UPI ID looks like yourname@bank.').optional(),
@@ -35,7 +35,7 @@ module.exports = function workspaceRoutes(db, auth) {
       await db.prepare('UPDATE workspaces SET name = ? WHERE id = ?').run(b.name, req.ws.id);
       await audit(db, req, 'workspace.renamed');
     }
-    const set = { reminders_on: b.remindersOn, reminder_days: b.reminderDays && parseDays(b.reminderDays.join(',')).join(','), reply_to: b.replyTo, upi_id: b.upiId, udyam: b.udyam };
+    const set = { digest_on: b.digestOn, reminders_on: b.remindersOn, reminder_days: b.reminderDays && parseDays(b.reminderDays.join(',')).join(','), reply_to: b.replyTo, upi_id: b.upiId, udyam: b.udyam };
     const keys = Object.keys(set).filter(k => set[k] !== undefined);
     if (keys.length) {
       // nosemgrep: javascript.express.security.injection.tainted-sql-string.tainted-sql-string -- column names come from the fixed list above, never from the request; values are parameters
@@ -146,33 +146,64 @@ module.exports = function workspaceRoutes(db, auth) {
     contactEmail: z.string().trim().max(254).email().or(z.literal('')).optional(),
     contactPhone: z.string().trim().max(30).regex(/^[+\d\s()-]*$/, 'Use digits, spaces, + and - only.').optional(),
     notes: z.string().max(4000).optional(),
+    creditLimit: paise.nullable().optional(), // null clears it
   });
   const visibleBooks = async req => can(req.role, 'books.read_all')
     ? await db.prepare('SELECT * FROM books WHERE workspace_id = ? AND archived_at IS NULL ORDER BY lower(name)').all(req.ws.id)
     : await db.prepare('SELECT b.* FROM books b JOIN book_assignments a ON a.book_id = b.id WHERE b.workspace_id = ? AND a.user_id = ? AND b.archived_at IS NULL ORDER BY lower(b.name)').all(req.ws.id, req.user.id);
   const bookOut = (b, extra = {}) => ({ id: b.id, name: b.name, contactEmail: b.contact_email || '', contactPhone: b.contact_phone || '', notes: b.notes || '', createdAt: b.created_at,
-    promiseOn: b.promise_on, promiseNote: b.promise_note || '', lastRemindedOn: b.last_reminded_on, remindersPaused: !!b.reminders_paused, ...extra });
-  const activity = (t, bookId, userId, kind, text) => t.prepare('INSERT INTO activities (book_id, user_id, kind, text, created_at) VALUES (?, ?, ?, ?, ?)').run(bookId, userId, kind, text, Date.now());
+    promiseOn: b.promise_on, promiseNote: b.promise_note || '', lastRemindedOn: b.last_reminded_on, remindersPaused: !!b.reminders_paused, creditLimit: b.credit_limit == null ? null : Number(b.credit_limit), ...extra });
+  const activity = (t, bookId, userId, kind, text, dueOn = null) => t.prepare('INSERT INTO activities (book_id, user_id, kind, text, due_on, created_at) VALUES (?, ?, ?, ?, ?, ?)').run(bookId, userId, kind, text, dueOn, Date.now());
 
-  // Dashboard: every visible customer with what they owe, plus totals and ageing. Four queries whatever the size.
+  // Dashboard: every visible customer with what they owe, totals, ageing and today's call list (see board() in collections.js).
   r.get('/books', async (req, res) => {
     const books = await visibleBooks(req), ids = books.map(b => b.id), on = today();
-    const open = ids.length ? (await db.query('SELECT book_id, due_on, amount - paid AS bal FROM invoices WHERE book_id = ANY($1) AND paid < amount', [ids])).rows : [];
+    const d = await board(db, books, on);
     const asg = ids.length ? (await db.query('SELECT a.book_id, u.id, u.name FROM book_assignments a JOIN users u ON u.id = a.user_id WHERE a.book_id = ANY($1) ORDER BY u.name', [ids])).rows : [];
-    const collected = ids.length ? (await db.query('SELECT COALESCE(SUM(p.amount), 0)::bigint AS n FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.book_id = ANY($1) AND p.paid_on >= $2', [ids, on.slice(0, 8) + '01'])).rows[0].n : 0;
-    const per = new Map(), ageing = { current: 0, d30: 0, d60: 0, d90: 0, older: 0 };
-    for (const i of open) {
-      const late = daysLate(i.due_on, on), a = per.get(i.book_id) || { outstanding: 0, overdue: 0, daysLate: 0, open: 0, nextDue: null };
-      a.outstanding += i.bal; a.open++;
-      if (late > 0) { a.overdue += i.bal; a.daysLate = Math.max(a.daysLate, late); } else if (!a.nextDue || i.due_on < a.nextDue) a.nextDue = i.due_on;
-      ageing[late <= 0 ? 'current' : late <= 30 ? 'd30' : late <= 60 ? 'd60' : late <= 90 ? 'd90' : 'older'] += i.bal;
-      per.set(i.book_id, a);
-    }
     const am = new Map();
     for (const a of asg) { if (!am.has(a.book_id)) am.set(a.book_id, []); am.get(a.book_id).push({ id: a.id, name: a.name }); }
-    const out = books.map(b => bookOut(b, { outstanding: 0, overdue: 0, daysLate: 0, open: 0, nextDue: null, ...per.get(b.id), assignees: am.get(b.id) || [] }));
-    const sum = k => out.reduce((s, b) => s + b[k], 0);
-    res.json({ today: on, totals: { outstanding: sum('outstanding'), overdue: sum('overdue'), collected, customers: out.length, late: out.filter(b => b.overdue).length }, ageing, books: out });
+    res.json({ today: on, totals: d.totals, ageing: d.ageing, queue: d.queue, books: d.rows.map(([b, a]) => bookOut(b, { ...a, assignees: am.get(b.id) || [] })) });
+  });
+
+  // Every open invoice the user can see, for matching a bank statement in the browser.
+  r.get('/open-invoices', async (req, res) => {
+    const ids = (await visibleBooks(req)).map(b => b.id);
+    const rows = ids.length ? (await db.query('SELECT id, book_id, number, due_on, amount - paid AS bal FROM invoices WHERE book_id = ANY($1) AND paid < amount ORDER BY due_on LIMIT 10000', [ids])).rows : [];
+    // Bank references already recorded (from earlier bank-statement matches), so the same credit is not entered twice.
+    const refs = ids.length ? (await db.query(`SELECT DISTINCT p.note FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.book_id = ANY($1) AND p.note LIKE 'Bank %' AND p.created_at > $2`, [ids, Date.now() - 400 * 864e5])).rows.map(r => r.note) : [];
+    res.json({ invoices: rows.map(i => ({ id: i.id, bookId: i.book_id, number: i.number, dueOn: i.due_on, balance: Number(i.bal) })), refs });
+  });
+
+  // Payment habits and a four-week cash-in forecast, over the customers this user can see (all of them for owners and admins).
+  // Habit = amount-weighted days late over the last year's payments; a promise is kept if a payment dated between the day
+  // it was made and the promised day exists. Forecast: each open invoice lands on its promise date, or its due date plus
+  // the customer's usual lateness, never before today.
+  r.get('/insights', async (req, res) => {
+    const books = await visibleBooks(req), ids = books.map(b => b.id), on = today();
+    const q = async (sql, args) => ids.length ? (await db.query(sql, [ids, ...args])).rows : [];
+    const paid = await q('SELECT i.book_id, p.amount, p.paid_on, i.due_on FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.book_id = ANY($1) AND p.paid_on >= $2', [addDays(on, -365)]);
+    const promises = await q("SELECT book_id, due_on, created_at FROM activities WHERE book_id = ANY($1) AND kind = 'promise' AND due_on IS NOT NULL AND due_on < $2 AND created_at > $3", [on, Date.now() - 365 * 864e5]);
+    const open = await q('SELECT book_id, due_on, amount - paid AS bal FROM invoices WHERE book_id = ANY($1) AND paid < amount', []);
+    const h = new Map(books.map(b => [b.id, { id: b.id, name: b.name, w: 0, lateSum: 0, payments: 0, promises: 0, kept: 0, outstanding: 0 }]));
+    for (const p of paid) { const x = h.get(p.book_id); x.w += Number(p.amount); x.lateSum += Number(p.amount) * Math.max(0, daysLate(p.due_on, p.paid_on)); x.payments++; }
+    for (const p of promises) {
+      const x = h.get(p.book_id), from = today(Number(p.created_at)); x.promises++;
+      if (paid.some(y => y.book_id === p.book_id && y.paid_on >= from && y.paid_on <= p.due_on)) x.kept++;
+    }
+    const byBook = new Map(books.map(b => [b.id, b])), weeks = [0, 0, 0, 0];
+    let later = 0;
+    for (const i of open) {
+      const x = h.get(i.book_id), b = byBook.get(i.book_id), avg = x.w ? Math.round(x.lateSum / x.w) : 0;
+      x.outstanding += Number(i.bal);
+      let at = b.promise_on && b.promise_on >= on ? b.promise_on : addDays(i.due_on, avg);
+      if (at < on) at = on;
+      const wk = Math.floor(daysLate(on, at) / 7);
+      if (wk < 4) weeks[wk] += Number(i.bal); else later += Number(i.bal);
+    }
+    const habits = [...h.values()].filter(x => x.payments || x.promises || x.outstanding)
+      .map(x => ({ id: x.id, name: x.name, avgLate: x.w ? Math.round(x.lateSum / x.w) : null, payments: x.payments, promises: x.promises, kept: x.kept, outstanding: x.outstanding }))
+      .sort((a, b) => b.outstanding - a.outstanding);
+    res.json({ today: on, scope: can(req.role, 'books.read_all') ? 'all' : 'mine', weeks, later, habits });
   });
 
   r.post('/books', need('books.create'), async (req, res) => {
@@ -180,23 +211,23 @@ module.exports = function workspaceRoutes(db, auth) {
     const plan = effectivePlan(req.ws), u = await usage(db, req.ws.id);
     if (u.books >= plan.books) throw httpError(402, `Your ${plan.name} plan includes ${plan.books} customers. Upgrade or archive one to add another.`, 'plan_limit');
     const id = C.newId();
-    await db.prepare('INSERT INTO books (id, workspace_id, name, contact_email, contact_phone, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(id, req.ws.id, b.name, b.contactEmail || null, b.contactPhone || null, b.notes || null, Date.now());
+    await db.prepare('INSERT INTO books (id, workspace_id, name, contact_email, contact_phone, notes, credit_limit, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(id, req.ws.id, b.name, b.contactEmail || null, b.contactPhone || null, b.notes || null, b.creditLimit ?? null, Date.now());
     await audit(db, req, 'book.created', { target: id });
     res.json({ ok: true, id });
   });
 
   r.get('/books/:bid', async (req, res) => {
-    const b = await bookFor(db, req, req.params.bid), on = today();
+    const b = await bookFor(db, req, req.params.bid), on = today(), full = req.query.full === '1'; // full: the whole record, for the case pack
     const assignees = await db.prepare('SELECT u.id, u.name, u.email FROM book_assignments a JOIN users u ON u.id = a.user_id WHERE a.book_id = ?').all(b.id);
     // ponytail: newest 500 invoices / 200 payments / 100 log entries; paginate if a customer ever has more
-    const invoices = (await db.prepare('SELECT id, number, issued_on, due_on, amount, paid FROM invoices WHERE book_id = ? ORDER BY (paid < amount) DESC, due_on DESC, number LIMIT 500').all(b.id))
-      .map(i => ({ id: i.id, number: i.number, issuedOn: i.issued_on, dueOn: i.due_on, amount: i.amount, paid: i.paid, balance: i.amount - i.paid, daysLate: daysLate(i.due_on, on) }));
+    const st = statement(await db.prepare(`SELECT id, number, issued_on, due_on, amount, paid FROM invoices WHERE book_id = ? ORDER BY (paid < amount) DESC, due_on DESC, number LIMIT ?`).all(b.id, full ? 5000 : 500), on, req.ws), invoices = st.lines;
     const payments = (await db.prepare(`SELECT p.id, p.amount, p.paid_on, p.note, p.created_at, i.number, u.name FROM payments p JOIN invoices i ON i.id = p.invoice_id LEFT JOIN users u ON u.id = p.created_by
-      WHERE i.book_id = ? ORDER BY p.paid_on DESC, p.created_at DESC LIMIT 200`).all(b.id)).map(p => ({ id: p.id, amount: p.amount, paidOn: p.paid_on, note: p.note || '', invoice: p.number, by: p.name || '' }));
-    const activities = (await db.prepare('SELECT a.id, a.kind, a.text, a.created_at, u.name FROM activities a LEFT JOIN users u ON u.id = a.user_id WHERE a.book_id = ? ORDER BY a.id DESC LIMIT 100').all(b.id))
-      .map(a => ({ id: a.id, kind: a.kind, text: a.text || '', at: a.created_at, by: a.name || (a.kind === 'reminder' ? 'Automatic' : '') }));
-    res.json({ today: on, book: bookOut(b, { assignees }), invoices, payments, activities, statementUrl: linkUrl(b), canEdit: can(req.role, 'books.update') });
+      WHERE i.book_id = ? ORDER BY p.paid_on DESC, p.created_at DESC LIMIT ?`).all(b.id, full ? 5000 : 200)).map(p => ({ id: p.id, amount: p.amount, paidOn: p.paid_on, note: p.note || '', invoice: p.number, by: p.name || '' }));
+    const activities = (await db.prepare(`SELECT a.id, a.kind, a.text, a.created_at, a.user_id, u.name FROM activities a LEFT JOIN users u ON u.id = a.user_id WHERE a.book_id = ? ORDER BY a.id DESC LIMIT ?`).all(b.id, full ? 5000 : 100))
+      .map(a => ({ id: a.id, kind: a.kind, text: a.text || '', at: a.created_at, by: a.name || (a.kind === 'reminder' ? 'Automatic' : a.user_id ? '' : 'Customer') }));
+    const [, agg] = (await board(db, [b], on)).rows[0];
+    res.json({ today: on, msmeRate: st.msmeRate, book: bookOut(b, { assignees, ...agg }), invoices, payments, activities, statementUrl: linkUrl(b), canEdit: can(req.role, 'books.update') });
   });
 
   r.patch('/books/:bid', need('books.update'), async (req, res) => {
@@ -204,6 +235,7 @@ module.exports = function workspaceRoutes(db, auth) {
     const b = parse(bookInput.partial().extend({ remindersPaused: z.boolean().optional() }), req.body);
     await db.prepare('UPDATE books SET name = COALESCE(?, name), contact_email = COALESCE(?, contact_email), contact_phone = COALESCE(?, contact_phone), notes = COALESCE(?, notes), reminders_paused = COALESCE(?, reminders_paused) WHERE id = ?')
       .run(b.name ?? null, b.contactEmail ?? null, b.contactPhone ?? null, b.notes ?? null, b.remindersPaused ?? null, book.id);
+    if (b.creditLimit !== undefined) await db.prepare('UPDATE books SET credit_limit = ? WHERE id = ?').run(b.creditLimit, book.id);
     await audit(db, req, 'book.updated', { target: book.id });
     res.json({ ok: true });
   });
@@ -260,20 +292,21 @@ module.exports = function workspaceRoutes(db, auth) {
       const due = open.reduce((s, i) => s + i.amount - i.paid, 0);
       if (!open.length) throw httpError(400, 'There is nothing outstanding to apply this to.', 'invalid');
       if (b.amount > due) throw httpError(400, `That is more than the ${rupees(due)} outstanding.`, 'too_much');
-      let left = b.amount, n = 0;
+      let left = b.amount; const ids = [];
       for (const i of open) {
         const take = Math.min(left, i.amount - i.paid);
         if (!take) break;
         await t.prepare('UPDATE invoices SET paid = paid + ?, updated_at = ? WHERE id = ?').run(take, Date.now(), i.id);
-        await t.prepare('INSERT INTO payments (id, invoice_id, amount, paid_on, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(C.newId(), i.id, take, b.paidOn, b.note || null, req.user.id, Date.now());
-        left -= take; n++;
+        const pid = C.newId();
+        await t.prepare('INSERT INTO payments (id, invoice_id, amount, paid_on, note, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)').run(pid, i.id, take, b.paidOn, b.note || null, req.user.id, Date.now());
+        left -= take; ids.push(pid);
       }
       if (b.amount === due && !b.invoiceId) await t.prepare('UPDATE books SET promise_on = NULL, promise_note = NULL WHERE id = ?').run(book.id); // paid up: the promise is kept
       await activity(t, book.id, req.user.id, 'payment', `Payment of ${rupees(b.amount)} received${b.note ? ` (${b.note})` : ''}`);
-      return n;
+      return ids;
     });
-    await audit(db, req, 'payment.recorded', { target: book.id, meta: { invoices: applied } });
-    res.json({ ok: true, invoices: applied });
+    await audit(db, req, 'payment.recorded', { target: book.id, meta: { invoices: applied.length } });
+    res.json({ ok: true, invoices: applied.length, payments: applied }); // payment ids, so the browser can undo
   });
 
   r.delete('/books/:bid/payments/:pid', need('books.update'), async (req, res) => {
@@ -292,12 +325,13 @@ module.exports = function workspaceRoutes(db, auth) {
   // Follow-up log: notes, calls, and payment promises (a promise pauses automatic reminders until its date).
   r.post('/books/:bid/activities', need('books.update'), async (req, res) => {
     const book = await bookFor(db, req, req.params.bid);
-    const b = parse(z.object({ kind: z.enum(['note', 'call', 'promise']), text: z.string().trim().max(2000).default(''), promiseOn: day.optional() }), req.body);
+    const b = parse(z.object({ kind: z.enum(['note', 'call', 'promise', 'whatsapp']), text: z.string().trim().max(2000).default(''), promiseOn: day.optional() }), req.body);
     if (b.kind === 'promise') {
       if (!b.promiseOn || b.promiseOn < today()) throw httpError(400, 'Pick the date they promised to pay, today or later.', 'invalid');
       await db.prepare('UPDATE books SET promise_on = ?, promise_note = ? WHERE id = ?').run(b.promiseOn, b.text || null, book.id);
-    } else if (!b.text) throw httpError(400, 'Write something first.', 'invalid');
-    await activity(db, book.id, req.user.id, b.kind, b.kind === 'promise' ? `Promised to pay by ${b.promiseOn}${b.text ? `: ${b.text}` : ''}` : b.text);
+    } else if (b.kind === 'whatsapp') b.text = 'Reminder sent on WhatsApp';
+    else if (!b.text) throw httpError(400, 'Write something first.', 'invalid');
+    await activity(db, book.id, req.user.id, b.kind, b.kind === 'promise' ? `Promised to pay by ${b.promiseOn}${b.text ? `: ${b.text}` : ''}` : b.text, b.kind === 'promise' ? b.promiseOn : null);
     await audit(db, req, 'book.' + b.kind, { target: book.id });
     res.json({ ok: true });
   });

@@ -25,5 +25,6 @@ Multi-tenant SaaS for receivables follow-up (Indian SMEs): import unpaid invoice
 - `server/db.js` pool, `?`→`$n` placeholder conversion, transactions, versioned migrations.
 - `server/security.js` headers, sessions, CSRF, rate limits. `server/crypto.js` scrypt, AES-GCM, TOTP.
 - `server/routes/` auth, me (account/MFA/sessions/data rights), workspace (members, invites, customers, invoices, payments, activities, import, statement links, audit), billing (Razorpay), ops (operator console).
-- `server/collections.js` reminder job (timer + `tick()`), ageing, statement email text. Public statement route is in `server/app.js`.
+- `server/collections.js` reminder job (`remindTick`), 9 am owner digest (`digestTick`), `board()` (per-customer totals, stop-supply, GST 180-day line, today's ranked queue), `statement()` (MSME interest at 3× `RBI_BANK_RATE`, compounded monthly), statement email text. Public statement GET and customer reply POST are in `server/app.js`.
+- `web/app.js` front end: command bar (`parseCommand`/`doAction`), Today queue, bank-statement matching (`parseBank`/`bankMatch`, in the browser), forecast, Samadhaan case pack (`pageCase`).
 - Plans and prices: `PLANS` in `server/support.js` (prices are placeholders).

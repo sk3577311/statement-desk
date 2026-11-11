@@ -9,7 +9,7 @@ const ROLE_HELP = { owner: 'Everything, including billing and deleting the works
 const nouns = () => ({ one: 'customer', many: 'customers', One: 'Customer', Many: 'Customers' }); // a book is a customer
 const fmtDate = ms => ms ? new Date(ms).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '–';
 const fmtDay = ms => ms ? new Date(ms).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }) : '–';
-const inr = n => '₹' + Number(n).toLocaleString('en-IN');
+const inr = n => '₹' + Number(n).toLocaleString('en-IN', Number.isInteger(+n) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // Element builder. User data is only ever set as text, never parsed as HTML.
 try { document.documentElement.dataset.theme = localStorage.getItem('theme') || localStorage.getItem('lpTheme') || 'dark'; const dn = localStorage.getItem('density'); if (dn) document.documentElement.dataset.density = dn; } catch {}
@@ -27,7 +27,20 @@ function openPalette() {
   document.querySelectorAll('.nav a').forEach(a => add('Go to', a.textContent, () => { location.hash = a.getAttribute('href').slice(1); }));
   add('Go to', 'My account', () => { location.hash = '/account'; }); if (G.me?.user?.operator) add('Go to', 'Operator console', () => { location.hash = '/ops'; });
   const wid = (location.hash.match(/^#\/w\/([^/?]+)/) || [])[1];
-  if (G.books && G.books.wid === wid) G.books.list.forEach(b => add('Customers', b.name, () => go(`/w/${wid}/books/${b.id}`), b.contactEmail));
+  const addBooks = () => G.books.list.forEach(b => add('Customers', b.name, () => go(`/w/${wid}/books/${b.id}`), b.contactEmail));
+  if (G.books && G.books.wid === wid) addBooks();
+  else if (wid) api('GET', `/api/w/${wid}/books`).then(d => { G.books = { wid, list: d.books }; addBooks(); if (wrap.isConnected) draw(); }, () => {});
+  const canAct = () => wid && G.books?.wid === wid && G.wsCache.get(wid)?.permissions['books.update'];
+  const LABEL = {
+    pay: c => [`Record ${rs(c.amount)} from ${c.b.name}`, `${rs(c.b.outstanding)} outstanding`],
+    call: c => [`Log a call with ${c.b.name}`, c.b.contactPhone], remind: c => [`Email ${c.b.name} their statement`, c.b.contactEmail || 'no email yet'],
+    promise: c => c.on ? [`${c.b.name} promised to pay by ${dayLabel(c.on)}`, rs(c.b.overdue || c.b.outstanding)] : [`${c.b.name} promised…`, 'add a date, like 20 nov'],
+    whatsapp: c => [`WhatsApp ${c.b.name} a reminder`, c.b.contactPhone || 'no number yet'],
+  };
+  const cmdItems = () => canAct() ? parseCommand(input.value, G.books.list, todayIST()).map(c => {
+    const [label, hint] = LABEL[c.verb](c);
+    return { group: 'Do it', label, hint: hint || '', run: () => c.verb === 'promise' && !c.on ? toast('Add the date, like “promise mehta 20 nov”.', true) : doAction(wid, c.verb, c.b, c).then(refresh, e => toast(e.message, true)) };
+  }) : [];
   (G.me.workspaces || []).forEach(w => add('Workspaces', 'Switch to ' + w.name, () => go('/w/' + w.id)));
   add('Actions', isDark() ? 'Switch to light theme' : 'Switch to dark theme', () => toggleTheme(document.querySelector('.theme-toggle')));
   add('Actions', isComfy() ? 'Switch to compact view' : 'Switch to comfortable view', toggleDensity);
@@ -35,12 +48,13 @@ function openPalette() {
   add('Actions', 'Sign out', signOut);
   let sel = 0, shown = [];
   const list = h('ul', { class: 'pal-list', role: 'listbox' });
-  const input = h('input', { class: 'pal-input', type: 'text', placeholder: 'Search pages, customers, workspaces…', 'aria-label': 'Command palette', autocomplete: 'off', spellcheck: 'false' });
+  const input = h('input', { class: 'pal-input', type: 'text', placeholder: 'Search, or type: pay 30k kiran · promise mehta 20 nov', 'aria-label': 'Command palette', autocomplete: 'off', spellcheck: 'false' });
   const close = () => { wrap.remove(); prev?.focus?.(); };
   const run = i => { const it = shown[i]; if (!it) return; close(); it.run(); };
   const draw = () => {
     const terms = input.value.toLowerCase().split(/\s+/).filter(Boolean);
-    shown = items.filter(it => terms.every(t => it.key.includes(t))).slice(0, 40);
+    const cmds = cmdItems();
+    shown = [...cmds, ...(cmds.length ? [] : items.filter(it => terms.every(t => it.key.includes(t))))].slice(0, 40);
     sel = Math.min(sel, Math.max(shown.length - 1, 0));
     let last = '';
     list.replaceChildren(...(shown.length ? shown.flatMap((it, i) => {
@@ -56,7 +70,7 @@ function openPalette() {
     else if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, shown.length - 1); draw(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); draw(); }
     else if (e.key === 'Enter') { e.preventDefault(); run(sel); }
-  } }, h('div', { class: 'panel palette', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Command palette' }, input, list, h('div', { class: 'pal-foot tiny faint' }, '↑↓ to move · Enter to open · Esc to close')));
+  } }, h('div', { class: 'panel palette', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Command palette' }, input, list, h('div', { class: 'pal-foot tiny faint' }, '↑↓ to move · Enter to run · Esc to close · Try: pay 1.2L sharma, call nova, remind bhatia, wa kiran')));
   document.body.append(wrap); draw(); input.focus();
 }
 addEventListener('keydown', e => { if (!(e.metaKey || e.ctrlKey)) return; if (e.key.toLowerCase() === 'k') { e.preventDefault(); openPalette(); } else if (e.key === '\\') { e.preventDefault(); togglePin(); } });
@@ -102,7 +116,97 @@ async function apiRaw(method, url, body) {
   return data;
 }
 let toastT;
-function toast(msg, bad) { const t = document.getElementById('toast'); t.textContent = msg; t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, 7000); }
+// action: { label, run } adds a button, such as Undo.
+function toast(msg, bad, action) {
+  const t = document.getElementById('toast');
+  t.replaceChildren(msg, action ? h('button', { class: 'toast-act', type: 'button', onclick: () => { t.hidden = true; action.run(); } }, action.label) : '');
+  t.className = 'toast' + (bad ? ' bad' : ''); t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => { t.hidden = true; }, action ? 10000 : 7000);
+}
+
+/* ---- motion: rolling figures, gliding rows, page cross-fade. All off under prefers-reduced-motion. ---- */
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const rolled = new Map(); // last value shown per key, so a figure rolls from where it was
+function roll(key, value, fmt) {
+  const el = h('span', { class: 'v' }, fmt(value)), from = rolled.get(key) ?? 0;
+  rolled.set(key, value);
+  if (from === value || calm.matches) return el;
+  const t0 = performance.now(), step = t => { const k = Math.min(1, (t - t0) / 700); el.textContent = fmt(from + (value - from) * (1 - (1 - k) ** 3)); if (k < 1) requestAnimationFrame(step); };
+  el.textContent = fmt(from); requestAnimationFrame(step);
+  return el;
+}
+// FLIP: children keyed by data-k glide from where they were to where update() puts them.
+function flip(box, update) {
+  const was = new Map([...box.children].map(el => [el.dataset.k, el.getBoundingClientRect().top]));
+  update();
+  if (calm.matches || !was.size) return;
+  for (const el of box.children) {
+    const top = was.get(el.dataset.k);
+    if (top == null) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
+    else if (top !== el.getBoundingClientRect().top) el.animate([{ transform: `translateY(${top - el.getBoundingClientRect().top}px)` }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.7,.2,1)' });
+  }
+}
+// Re-draws the current page in place after an action (so figures roll and rows glide); pages that can't, re-route.
+const refresh = () => (G.refresh ? G.refresh() : route());
+
+/* ---- command bar: "pay 30k kiran", "promise mehta 20 nov", "call bhatia", "remind nova", "wa sharma" ---- */
+const VERB = { pay: 'pay', paid: 'pay', got: 'pay', received: 'pay', call: 'call', called: 'call', remind: 'remind', email: 'remind', promise: 'promise', promised: 'promise', wa: 'whatsapp', whatsapp: 'whatsapp' };
+const UNIT = { k: 1e3, l: 1e5, lac: 1e5, lakh: 1e5, lakhs: 1e5, cr: 1e7, crore: 1e7 };
+const cmdAmount = w => { const m = w.replace(/[₹,]/g, '').match(/^(?:rs\.?)?(\d+(?:\.\d+)?)(k|l|lac|lakhs?|cr|crore)?$/i); return m ? Math.round(+m[1] * (UNIT[(m[2] || '').toLowerCase()] || 1) * 100) : null; };
+const MONTHS = 'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t|tember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?';
+const DAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
+function cmdDate(s, today) {
+  const T = new Date(today + 'T00:00:00Z'), y = T.getUTCFullYear();
+  const fut = (m, d) => { const v = ymd(y, m, d); return v && v < today ? ymd(y + 1, m, d) : v; };
+  const rules = [
+    [/\btoday\b/, () => today], [/\b(tomorrow|tmrw)\b/, () => addDays(today, 1)], [/\bnext week\b/, () => addDays(today, 7)],
+    [/\bin (\d{1,2}) days?\b/, m => addDays(today, +m[1])],
+    [/\b(sun|mon|tue|wed|thu|fri|sat)(?:day|sday|nesday|rsday|urday)?\b/, m => addDays(today, (DAYS.indexOf(m[1]) - T.getUTCDay() + 7) % 7 || 7)],
+    [new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)? (${MONTHS})\\b`), m => fut(MON[m[2].slice(0, 3)], +m[1])],
+    [new RegExp(`\\b(${MONTHS}) (\\d{1,2})(?:st|nd|rd|th)?\\b`), m => fut(MON[m[1].slice(0, 3)], +m[2])],
+    [/\b(\d{1,2})[/-](\d{1,2})\b/, m => fut(+m[2], +m[1])],
+  ];
+  for (const [re, f] of rules) { const m = s.match(re), on = m && f(m); if (on) return { on, rest: s.replace(m[0], ' ') }; }
+  return { on: null, rest: s };
+}
+function cmdCustomers(rest, books) {
+  const words = rest.toLowerCase().split(/\s+/).filter(w => w && !['from', 'to', 'for', 'with', 'by', 'on', 'rs', 'inr', 'pay', 'paid'].includes(w));
+  if (!words.length) return [];
+  return books.map(b => {
+    const n = b.name.toLowerCase(), parts = n.split(/[^\p{L}\p{N}]+/u);
+    if (!words.every(w => n.includes(w))) return null;
+    return [b, words.filter(w => parts.some(p => p.startsWith(w))).length * 2 + (b.overdue ? 1 : 0)];
+  }).filter(Boolean).sort((a, b) => b[1] - a[1]).slice(0, 4).map(x => x[0]);
+}
+function parseCommand(q, books, today) {
+  const m = q.trim().toLowerCase().match(/^(\S+)\s+(.+)$/), verb = m && VERB[m[1]];
+  if (!verb) return [];
+  let rest = m[2], amount = null, on = null;
+  if (verb === 'pay') rest = rest.split(/\s+/).filter(w => { const a = amount == null && cmdAmount(w); if (a) amount = a; return !a; }).join(' ');
+  if (verb === 'promise') ({ on, rest } = cmdDate(rest, today));
+  return cmdCustomers(rest, books).map(b => ({ verb, b, amount: verb === 'pay' ? amount ?? b.outstanding : null, on }));
+}
+// One place that runs a follow-up action, for the command bar and the Today list. Throws on failure.
+async function doAction(wid, verb, b, x = {}) {
+  const base = `/api/w/${wid}/books/${b.id}`;
+  if (verb === 'pay') {
+    const r = await api('POST', `${base}/payments`, { amount: x.amount, paidOn: todayIST(), note: x.note || undefined });
+    toast(`${rs(x.amount)} from ${b.name} recorded.`, false, { label: 'Undo', run: async () => { try { for (const id of r.payments) await api('DELETE', `${base}/payments/${id}`); toast('Payment removed.'); refresh(); } catch (e) { toast(e.message, true); } } });
+  } else if (verb === 'call') { await api('POST', `${base}/activities`, { kind: 'call', text: x.text || 'Called' }); toast(`Call with ${b.name} logged.`); }
+  else if (verb === 'promise') { await api('POST', `${base}/activities`, { kind: 'promise', promiseOn: x.on, text: x.text || '' }); toast(`${b.name} promised to pay by ${dayLabel(x.on)}. Reminders wait until then.`); }
+  else if (verb === 'remind') { await api('POST', `${base}/remind`, {}); toast(`Statement emailed to ${b.contactEmail}.`); }
+  else if (verb === 'whatsapp') await whatsapp(wid, b.id);
+}
+// WhatsApp: opens a chat with the reminder typed in, from the user's own WhatsApp, and logs it. No WhatsApp Business account needed.
+const waNumber = p => { let d = String(p || '').replace(/\D/g, '').replace(/^0+/, ''); if (d.length === 10) d = '91' + d; return d.length >= 11 && d.length <= 15 ? d : null; };
+async function whatsapp(wid, bid) {
+  const d = await api('GET', `/api/w/${wid}/books/${bid}`), b = d.book, num = waNumber(b.contactPhone);
+  if (!num) throw new Error(`Add a mobile number for ${b.name} first.`);
+  const ws = G.wsCache.get(wid)?.workspace.name || '';
+  const url = `https://wa.me/${num}?text=${encodeURIComponent(`Hello ${b.name}, a reminder from ${ws}: ${b.overdue ? `${rs(b.overdue)} is overdue` : `${rs(b.outstanding)} is due`} on your account. Statement${G.wsCache.get(wid)?.workspace.upiId ? ' and UPI payment' : ''}: ${d.statementUrl}`)}`;
+  const win = open(url, '_blank', 'noopener');
+  await api('POST', `/api/w/${wid}/books/${bid}/activities`, { kind: 'whatsapp' });
+  toast(`WhatsApp reminder for ${b.name} logged.`, false, win ? null : { label: 'Open WhatsApp', run: () => open(url, '_blank', 'noopener') });
+}
 function dialog(title, body, actions) {
   const prev = document.activeElement;
   const close = () => { wrap.remove(); prev?.focus?.(); };
@@ -151,13 +255,14 @@ let routing = Promise.resolve();
 function route() { return (routing = routing.then(routeOnce, routeOnce)); }
 async function routeOnce() {
   document.querySelectorAll('.sheet-wrap,.dialog,.pal').forEach(x => x.remove());
+  G.refresh = null;
   const m = document.getElementById('main');
   if (m && location.hash.startsWith('#/w/')) m.replaceChildren(skeleton());
   await routeInner();
 }
 async function routeInner() {
   const hash = location.hash.slice(1) || '/';
-  const [p0, p1, p2, p3] = hash.split('?')[0].split('/').filter(Boolean);
+  const [p0, p1, p2, p3, p4] = hash.split('?')[0].split('/').filter(Boolean);
   window.scrollTo(0, 0);
   let me;
   try { me = await loadMe(); } catch (e) {
@@ -179,7 +284,10 @@ async function routeInner() {
     }
     localStorage.setItem('lastWs', p1);
     if (!p2) return shell(info, 'board', await pageBoard(info));
+    if (p2 === 'books' && p3 && p4 === 'case') return pageCase(info, p3);
     if (p2 === 'books' && p3) return shell(info, 'board', await pageBook(info, p3));
+    if (p2 === 'today') return shell(info, 'today', await pageToday(info));
+    if (p2 === 'insights') return shell(info, 'insights', await pageInsights(info));
     if (p2 === 'team') return shell(info, 'team', await pageTeam(info));
     if (p2 === 'billing') return shell(info, 'billing', await pageBilling(info));
     if (p2 === 'activity') return shell(info, 'activity', await pageActivity(info));
@@ -197,6 +305,8 @@ function afterLogin() { const a = sessionStorage.getItem('after'); sessionStorag
 function brand(small) { return h('div', { class: 'brand' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, '₹'), small ? null : G.appName); }
 const ICONS = {
   home: 'M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3z',
+  today: 'M9 11l3 3 8-8 M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9',
+  insights: 'M3 3v18h18 M7 15l4-4 3 3 6-6',
   board: 'M3 3h7v9H3z M14 3h7v5h-7z M14 12h7v9h-7z M3 16h7v5H3z',
   team: 'M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2 M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8 M22 21v-2a4 4 0 0 0-3-3.87 M16 3.13a4 4 0 0 1 0 7.75',
   billing: 'M2 5h20v14H2z M2 10h20',
@@ -238,7 +348,9 @@ function shell(info, active, content) {
   const n = nouns();
   const link = (key, href, label) => h('a', { href: '#' + href, 'aria-current': active === key ? 'page' : null, title: label }, icon(key), h('span', { class: 'lbl' }, label));
   const nav = h('nav', { class: 'nav', 'aria-label': 'Sections' },
+    info && link('today', `/w/${wid}/today`, 'Today'),
     info ? link('board', `/w/${wid}`, n.Many) : link('home', '/', 'Home'),
+    info && link('insights', `/w/${wid}/insights`, 'Forecast'),
     info && link('team', `/w/${wid}/team`, 'Team'),
     info?.permissions['billing.read'] && link('billing', `/w/${wid}/billing`, 'Billing'),
     info?.permissions['audit.read'] && link('activity', `/w/${wid}/activity`, 'Activity'),
@@ -258,7 +370,9 @@ function shell(info, active, content) {
       menuBtn('more', [icon('more'), h('span', { class: 'lbl' }, 'More')], 'More'))));
   const banners = [];
   if (!me.user.mfa && info && ['owner', 'admin'].includes(info.role)) banners.push(h('div', { class: 'banner' }, h('span', { class: 'pill warn' }, 'Security'), 'You manage people and financial records. Turn on two-step sign-in.', h('a', { href: '#/account' }, 'Set it up')));
-  root.replaceChildren(h('div', { class: 'shell' + (pinned ? ' pinned' : '') }, dock, h('main', { class: 'main', id: 'main' }, banners, content)));
+  const swap = () => root.replaceChildren(h('div', { class: 'shell' + (pinned ? ' pinned' : '') }, dock, h('main', { class: 'main', id: 'main' }, banners, content)));
+  if (document.startViewTransition && !calm.matches && root.querySelector('.shell')) document.startViewTransition(swap).ready.catch(() => {});
+  else swap();
 }
 function pageNoWorkspace() {
   return h('div', { class: 'panel empty' }, h('h2', null, 'You are not in any workspace'), h('p', null, 'Ask your firm to invite you, or create your own by signing up with a different email.'));
@@ -382,50 +496,247 @@ function nextStep(b, today) {
 }
 async function pageBoard(info) {
   const wid = info.workspace.id, n = nouns();
-  const data = await api('GET', `/api/w/${wid}/books`);
+  let data = await api('GET', `/api/w/${wid}/books`);
   G.books = { wid, list: data.books };
   let filter = 'all', search = '';
-  const FILTERS = { all: () => true, late: b => b.overdue > 0, promised: b => b.promiseOn && b.outstanding, noemail: b => b.outstanding && !b.contactEmail };
+  const FILTERS = { all: () => true, late: b => b.overdue > 0, promised: b => b.promiseOn && b.outstanding, noemail: b => b.outstanding && !b.contactEmail, hold: b => b.stop };
   const tbody = h('tbody');
   const render = () => {
     const rows = data.books.filter(b => FILTERS[filter](b) && (!search || (b.name + ' ' + b.contactEmail + ' ' + b.assignees.map(a => a.name).join(' ')).toLowerCase().includes(search)))
       .sort((a, b) => b.overdue - a.overdue || b.outstanding - a.outstanding || a.name.localeCompare(b.name));
-    tbody.replaceChildren(...(rows.length ? rows.map(b => h('tr', null,
+    flip(tbody, () => tbody.replaceChildren(...(rows.length ? rows.map(b => h('tr', { 'data-k': b.id },
       h('td', { class: 'name' }, h('a', { href: `#/w/${wid}/books/${b.id}` }, b.name), b.contactEmail ? h('div', { class: 'tiny faint' }, b.contactEmail) : null),
       h('td', { class: 'num r' }, b.outstanding ? rs(b.outstanding) : '–', b.open ? h('div', { class: 'tiny faint' }, `${b.open} invoice${b.open === 1 ? '' : 's'}`) : null),
       h('td', { class: 'num r' }, b.overdue ? h('span', { class: 'late' }, rs(b.overdue)) : '–', b.daysLate ? h('div', { class: 'tiny faint' }, `oldest ${b.daysLate} days`) : b.nextDue ? h('div', { class: 'tiny faint' }, 'next due ' + dayLabel(b.nextDue)) : null),
-      h('td', null, nextStep(b, data.today)),
+      h('td', null, h('div', { class: 'chips' }, nextStep(b, data.today), b.stop ? h('span', { class: 'pill bad', title: b.stop === 'limit' ? 'Over the credit limit' : '60 or more days late' }, 'Hold supply') : null, b.gstBy ? h('span', { class: 'pill warn', title: 'Their GST input credit must be reversed if unpaid 180 days after the invoice date' }, 'GST ' + dayLabel(b.gstBy)) : null)),
       h('td', null, h('div', { class: 'chips' }, b.assignees.length ? b.assignees.map(a => h('span', { class: 'chip' }, a.name)) : h('span', { class: 'tiny faint' }, 'Unassigned'))),
-    )) : [h('tr', null, h('td', { colspan: 5 }, h('div', { class: 'empty' }, data.books.length ? 'Nothing matches.' : emptyBoard(info))))]));
+    )) : [h('tr', { 'data-k': 'empty' }, h('td', { colspan: 5 }, h('div', { class: 'empty' }, data.books.length ? 'Nothing matches.' : emptyBoard(info))))])));
   };
-  const t = data.totals;
-  const tile = (key, label, value, sub) => h('button', { 'aria-pressed': String(filter === key), disabled: !FILTERS[key], onclick: e => {
-    filter = filter === key ? 'all' : key; [...statBar.children].forEach(x => x.setAttribute('aria-pressed', 'false')); if (filter !== 'all') e.currentTarget.setAttribute('aria-pressed', 'true'); render(); } },
-  h('span', { class: 'small muted' }, label), h('span', { class: 'v' }, value), sub ? h('span', { class: 'tiny faint' }, sub) : null);
-  const promised = data.books.filter(FILTERS.promised).length;
-  const statBar = h('div', { class: 'statbar', role: 'group', 'aria-label': 'Filter customers' },
-    tile('all', 'Outstanding', rs(t.outstanding), `${t.customers} ${t.customers === 1 ? n.one : n.many}`),
-    tile('late', 'Overdue', rs(t.overdue), `${t.late} ${t.late === 1 ? n.one : n.many} late`),
-    tile('promised', 'Promised', String(promised), 'payment promises'),
-    tile('collected', 'Collected this month', rs(t.collected), 'recorded payments'));
-  const ageTotal = AGE.reduce((s, [k]) => s + data.ageing[k], 0);
-  const ageing = ageTotal ? h('section', { class: 'panel stack', 'aria-label': 'Ageing' },
-    h('div', { class: 'spread' }, h('h2', null, 'Ageing'), h('span', { class: 'small muted' }, 'How long unpaid money has been due')),
-    h('div', { class: 'age-bar', role: 'img', 'aria-label': AGE.map(([k, l]) => `${l}: ${rs(data.ageing[k])}`).join(', ') }, AGE.map(([k], i) => h('span', { class: 'age-' + i, style: `flex-grow:${data.ageing[k]}` }))),
-    h('div', { class: 'age-legend' }, AGE.map(([k, l], i) => h('div', null, h('span', { class: 'small muted' }, h('i', { class: 'age-' + i }), l), h('b', { class: 'num' }, rs(data.ageing[k])))))) : null;
+  const tile = (key, label, value, sub) => h('button', { 'aria-pressed': String(filter === key), disabled: !FILTERS[key], onclick: () => { filter = filter === key ? 'all' : key; drawTiles(); render(); } },
+    h('span', { class: 'small muted' }, label), value, sub ? h('span', { class: 'tiny faint' }, sub) : null);
+  const statBar = h('div', { class: 'statbar', role: 'group', 'aria-label': 'Filter customers' });
+  const drawTiles = () => {
+    const t = data.totals, promised = data.books.filter(FILTERS.promised).length;
+    statBar.replaceChildren(
+      tile('all', 'Outstanding', roll(wid + 'out', t.outstanding, rs), `${t.customers} ${t.customers === 1 ? n.one : n.many}`),
+      tile('late', 'Overdue', roll(wid + 'due', t.overdue, rs), `${t.late} ${t.late === 1 ? n.one : n.many} late`),
+      tile('promised', 'Promised', roll(wid + 'pr', promised, v => String(Math.round(v))), 'payment promises'),
+      tile('collected', 'Collected this month', roll(wid + 'col', t.collected, rs), 'recorded payments'));
+  };
+  const ageBox = h('div');
+  const drawAgeing = () => {
+    const ageTotal = AGE.reduce((s, [k]) => s + data.ageing[k], 0);
+    ageBox.replaceChildren(ageTotal ? h('section', { class: 'panel stack', 'aria-label': 'Ageing' },
+      h('div', { class: 'spread' }, h('h2', null, 'Ageing'), h('span', { class: 'small muted' }, 'How long unpaid money has been due')),
+      h('div', { class: 'age-bar', role: 'img', 'aria-label': AGE.map(([k, l]) => `${l}: ${rs(data.ageing[k])}`).join(', ') }, AGE.map(([k], i) => h('span', { class: 'age-' + i, style: `flex-grow:${data.ageing[k]}` }))),
+      h('div', { class: 'age-legend' }, AGE.map(([k, l], i) => h('div', null, h('span', { class: 'small muted' }, h('i', { class: 'age-' + i }), l), h('b', { class: 'num' }, rs(data.ageing[k])))))) : '');
+  };
+  const todayNote = h('div');
+  const drawToday = () => (todayNote.hidden = !data.queue.length, todayNote).replaceChildren(data.queue.length ? h('a', { class: 'banner go', href: `#/w/${wid}/today` }, h('span', { class: 'pill' }, 'Today'), `${data.queue.length} ${data.queue.length === 1 ? n.one : n.many} to follow up, most urgent first.`, h('b', null, 'Start →')) : '');
+  G.refresh = async () => { data = await api('GET', `/api/w/${wid}/books`); G.books = { wid, list: data.books }; drawTiles(); drawAgeing(); drawToday(); render(); };
+  drawTiles(); drawAgeing(); drawToday(); render();
   const usageNote = `${info.usage.books} of ${info.plan.books} ${n.many} on ${info.plan.name}`;
-  render();
+  const hold = data.books.filter(FILTERS.hold).length;
   return h('div', { class: 'stack' },
     h('div', { class: 'page-head' },
       h('div', null, h('div', { class: 'eyebrow' }, info.workspace.name), h('h1', null, 'Receivables'), h('div', { class: 'small muted' }, usageNote)),
       h('div', { class: 'row' },
+        info.permissions['books.update'] && data.books.length ? h('button', { class: 'btn', onclick: () => bankDialog(info) }, 'Match bank statement') : null,
         info.permissions['invoices.import'] ? h('button', { class: 'btn', onclick: () => importDialog(info) }, 'Import invoices') : null,
         info.permissions['books.create'] ? h('button', { class: 'btn primary', onclick: () => addBookDialog(info) }, `Add ${n.one}`) : null)),
     data.books.length && !info.workspace.remindersOn && info.permissions['workspace.update'] ? h('div', { class: 'banner' }, h('span', { class: 'pill' }, 'Tip'), 'Automatic reminders are off. Turn them on and customers get their statement before and after each due date.', h('a', { href: `#/w/${wid}/settings` }, 'Turn on')) : null,
-    h('div', null, statBar, ageing),
+    todayNote,
+    h('div', null, statBar, ageBox),
     h('div', { class: 'row' }, h('input', { class: 'input', type: 'search', placeholder: `Search ${n.many} or staff`, 'aria-label': 'Search', style: 'max-width:340px', oninput: e => { search = e.target.value.trim().toLowerCase(); render(); } }),
-      h('button', { class: 'btn sm ghost', onclick: () => { filter = filter === 'noemail' ? 'all' : 'noemail'; render(); } }, 'Missing email')),
+      h('button', { class: 'btn sm ghost', onclick: () => { filter = filter === 'noemail' ? 'all' : 'noemail'; render(); } }, 'Missing email'),
+      hold ? h('button', { class: 'btn sm ghost', onclick: () => { filter = filter === 'hold' ? 'all' : 'hold'; render(); } }, `Hold supply (${hold})`) : null),
     h('div', { class: 'tbl-wrap' }, h('table', { class: 'board' }, h('thead', null, h('tr', null, h('th', null, n.One), h('th', { class: 'r' }, 'Outstanding'), h('th', { class: 'r' }, 'Overdue'), h('th', null, 'Next step'), h('th', null, 'Assigned'))), tbody)));
+}
+
+/* ================================================================ today: the ranked call list */
+async function pageToday(info) {
+  const wid = info.workspace.id, canEdit = info.permissions['books.update'];
+  let data = await api('GET', `/api/w/${wid}/books`);
+  G.books = { wid, list: data.books };
+  const byId = () => new Map(data.books.map(b => [b.id, b]));
+  const skipKey = `skip:${wid}:${data.today}`;
+  let skipped; try { skipped = new Set(JSON.parse(localStorage.getItem(skipKey) || '[]')); } catch { skipped = new Set(); }
+  const saveSkips = () => { try { localStorage.setItem(skipKey, JSON.stringify([...skipped])); } catch {} };
+  let queue = data.queue.filter(id => !skipped.has(id)), done = 0;
+  const total = () => queue.length + done;
+  const stage = h('div', { class: 'q-stage', 'aria-live': 'polite' }), next = h('ol', { class: 'q-next' }), head = h('div', { class: 'small muted' });
+  const side = h('div', { class: 'stack' }, h('h2', { class: 'eyebrow' }, 'Next up'), next);
+  const TIER = { 5: 'bad', 4: 'bad', 3: 'bad', 2: 'warn', 1: '' };
+  const away = (card, dir) => {
+    if (!card) return;
+    card.classList.add('gone'); card.inert = true;
+    if (calm.matches) return card.remove();
+    card.animate([{ transform: card.style.transform || 'none', opacity: 1 }, { transform: `translateX(${dir * 115}%) rotate(${dir * 7}deg)`, opacity: 0 }], { duration: 280, easing: 'cubic-bezier(.2,.7,.2,1)' }).finished.then(() => card.remove(), () => card.remove());
+  };
+  const card = b => {
+    const c = h('article', { class: 'q-card', 'data-k': b.id },
+      h('div', { class: 'spread' }, h('span', { class: 'pill ' + TIER[b.tier] }, b.reason), h('span', { class: 'tiny faint' }, `${done + 1} of ${total()}`)),
+      h('h2', null, h('a', { href: `#/w/${wid}/books/${b.id}` }, b.name)),
+      h('div', { class: 'q-fig' },
+        h('div', null, h('span', { class: 'small muted' }, 'Overdue'), h('b', { class: 'num late' }, rs(b.overdue))),
+        h('div', null, h('span', { class: 'small muted' }, 'Outstanding'), h('b', { class: 'num' }, rs(b.outstanding))),
+        h('div', null, h('span', { class: 'small muted' }, 'Oldest'), h('b', { class: 'num' }, b.daysLate ? `${b.daysLate} days` : '–'))),
+      h('div', { class: 'small muted' }, b.contactPhone ? h('a', { href: 'tel:' + b.contactPhone.replace(/[^+\d]/g, '') }, b.contactPhone) : 'No phone number', ' · ', b.contactEmail || 'no email', ' · ', b.lastRemindedOn ? 'reminded ' + dayLabel(b.lastRemindedOn) : 'not reminded yet'),
+      canEdit ? h('div', { class: 'q-acts' },
+        h('button', { class: 'btn primary', onclick: () => act('call') }, h('kbd', null, '1'), 'Called'),
+        h('button', { class: 'btn', onclick: () => act('promise') }, h('kbd', null, '2'), 'Promise'),
+        h('button', { class: 'btn ghost', onclick: () => act('skip') }, h('kbd', null, '3'), 'Skip')) : null,
+      canEdit ? h('div', { class: 'row' },
+        waNumber(b.contactPhone) ? h('button', { class: 'btn sm ghost', onclick: () => act('whatsapp') }, 'WhatsApp') : null,
+        b.contactEmail ? h('button', { class: 'btn sm ghost', onclick: () => act('remind') }, 'Email statement') : null,
+        h('a', { class: 'btn sm ghost', href: `#/w/${wid}/books/${b.id}` }, 'Open')) : null,
+      canEdit ? h('p', { class: 'tiny faint no-touch', style: 'margin:0' }, 'Keys 1, 2, 3 · or swipe right for called, left to skip') : null);
+    // swipe: right = called, left = skip
+    let x0 = null, dx = 0;
+    c.addEventListener('pointerdown', e => { if (!canEdit || e.target.closest('button,a,input') || e.button) return; x0 = e.clientX; dx = 0; c.setPointerCapture(e.pointerId); });
+    c.addEventListener('pointermove', e => { if (x0 == null) return; dx = e.clientX - x0; c.style.transform = `translateX(${dx}px) rotate(${dx / 30}deg)`; c.dataset.swipe = dx > 60 ? 'call' : dx < -60 ? 'skip' : ''; });
+    const end = () => { if (x0 == null) return; x0 = null; if (Math.abs(dx) > 100) act(dx > 0 ? 'call' : 'skip'); else { c.style.transform = ''; c.dataset.swipe = ''; } };
+    c.addEventListener('pointerup', end); c.addEventListener('pointercancel', end);
+    return c;
+  };
+  const draw = () => {
+    const m = byId(), b = m.get(queue[0]);
+    head.textContent = queue.length ? `${queue.length} to go${done ? `, ${done} done` : ''}. Most urgent first: broken promises, promises due today, customers to stop supplying, GST deadlines, then the most overdue.` : '';
+    stage.append(b ? card(b) : h('div', { class: 'q-card q-done', 'data-k': 'done' }, h('h2', null, done ? 'All done for today' : 'Nobody to chase today'), h('p', { class: 'muted', style: 'margin:0' }, done ? `You followed up ${done} customer${done === 1 ? '' : 's'}. New promises and late invoices show up here tomorrow.` : 'No promises due and nothing overdue that someone has not already handled today.'), h('div', null, h('a', { class: 'btn', href: `#/w/${wid}` }, 'See all customers'))));
+    next.replaceChildren(...queue.slice(1, 9).map(id => { const x = m.get(id); return h('li', null, h('a', { href: `#/w/${wid}/books/${id}` }, x.name), h('span', { class: 'small muted' }, x.reason), h('b', { class: 'num small' }, rs(x.overdue || x.outstanding))); }));
+    side.hidden = queue.length < 2;
+  };
+  // Optimistic: the card leaves at once; if saving fails it comes back with the error.
+  async function act(verb, x) {
+    const b = byId().get(queue[0]); if (!b) return;
+    if (verb === 'promise' && !x) return promiseDialog(b, (on, text) => act('promise', { on, text }));
+    const dir = verb === 'skip' ? -1 : 1, gone = stage.querySelector('.q-card:not(.gone)');
+    queue.shift(); away(gone, dir);
+    if (verb === 'skip') { skipped.add(b.id); saveSkips(); draw(); return toast(`Skipped ${b.name} for today.`, false, { label: 'Undo', run: () => { skipped.delete(b.id); saveSkips(); queue.unshift(b.id); away(stage.querySelector('.q-card:not(.gone)'), 1); draw(); } }); }
+    done++; draw();
+    try { await doAction(wid, verb, b, x); }
+    catch (e) { done--; queue.unshift(b.id); away(stage.querySelector('.q-card:not(.gone)'), -1); draw(); toast(e.message, true); }
+  }
+  const keys = e => {
+    if (!stage.isConnected) return removeEventListener('keydown', keys);
+    if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector('.dialog') || e.target.closest?.('input,textarea,select')) return;
+    const v = { 1: 'call', 2: 'promise', 3: 'skip' }[e.key];
+    if (v && canEdit && queue.length) { e.preventDefault(); act(v); }
+  };
+  addEventListener('keydown', keys);
+  draw();
+  return h('div', { class: 'stack' },
+    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, info.workspace.name), h('h1', null, 'Today'), head)),
+    h('div', { class: 'q-wrap' }, stage, side));
+}
+function promiseDialog(b, save) {
+  const on = input('pr-date', { type: 'date', min: todayIST(), value: addDays(todayIST(), 7) }), note = input('pr-note', { maxlength: 300, placeholder: 'Cheque on Friday, said the accountant' }), err = errBox();
+  dialog(`${b.name} promised to pay`, h('div', { class: 'form' }, err, field('By', on), field('Note (optional)', note)), close => {
+    const ok = h('button', { class: 'btn primary' }, 'Save promise');
+    ok.addEventListener('click', () => { if (!on.value || on.value < todayIST()) return showErr(err, new Error('Pick today or a later date.')); close(); save(on.value, note.value); });
+    return [h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), ok];
+  });
+}
+
+/* ================================================================ bank statement auto-match */
+// The bank file is read here in the browser. Only what a payment needs is sent: customer, amount, date and the bank
+// reference; narrations and every other line stay on this computer.
+const BANK = {
+  on: ['date', 'txn date', 'transaction date', 'value date', 'tran date', 'posting date', 'value dt', 'txn dt', 'trans date'],
+  text: ['narration', 'description', 'particulars', 'remarks', 'transaction details', 'details', 'transaction remarks', 'transaction description'],
+  credit: ['credit', 'deposit', 'deposits', 'credit amount', 'deposit amt.', 'deposit amt', 'deposit amount', 'cr', 'credit amt', 'credit amt.', 'cr amount', 'amount (cr)', 'credit (inr)', 'credit(inr)', 'credit(₹)', 'credit (₹)', 'deposit(cr)', 'deposits (cr)'],
+  ref: ['chq./ref.no.', 'chq/ref no', 'chq./ref. no.', 'chq / ref no.', 'ref no', 'ref no.', 'reference', 'reference no', 'reference no.', 'ref no./cheque no.', 'cheque no', 'cheque no.', 'chq no', 'chq. no.', 'utr', 'utr no', 'utr no.', 'transaction id', 'txn id', 'tran id'],
+};
+function parseBank(grid) {
+  let hi = -1, c = {};
+  for (let i = 0; i < Math.min(grid.length, 60) && hi < 0; i++) {
+    const m = {};
+    (grid[i] || []).forEach((cell, j) => { const k = normHead(cell); for (const [f, names] of Object.entries(BANK)) if (m[f] === undefined && names.includes(k)) m[f] = j; });
+    if (m.on !== undefined && m.credit !== undefined) { hi = i; c = m; }
+  }
+  if (hi < 0) return { error: 'Could not find the header row. The statement needs a date column and a credit or deposit column.' };
+  const out = [];
+  for (let i = hi + 1; i < grid.length; i++) {
+    const r = grid[i] || [], on = toDay(r[c.on]), amount = toPaise(r[c.credit]);
+    if (!on || !(amount > 0)) continue;
+    const text = String(c.text === undefined ? '' : r[c.text] ?? '').toLowerCase();
+    const ref = String(c.ref === undefined ? '' : r[c.ref] ?? '').trim().replace(/^0+$/, '') || (text.match(/\b(\d{12}|[a-z]{4}[0-9a-z]?\d{6,16})\b/i) || [])[1] || '';
+    out.push({ on, amount, text, compact: text.replace(/[^a-z0-9]/g, ''), ref: ref.toUpperCase().slice(0, 40) });
+  }
+  return { credits: out };
+}
+const NAME_STOP = new Set(['the', 'and', 'pvt', 'private', 'ltd', 'limited', 'llp', 'company', 'traders', 'trading', 'enterprises', 'enterprise', 'industries', 'india', 'sons', 'agency', 'agencies', 'corporation', 'corp', 'inc', 'store', 'stores']);
+// Score = name in the narration (3, or 1 for part of it) + invoice number in it (3) + amount equals an open invoice or
+// the customer's total (2). A match needs 3: the name alone, the invoice number alone, or a partial name plus the amount.
+function bankMatch(c, books, invs) {
+  let best = null;
+  for (const b of books) {
+    if (!b.outstanding || c.amount > b.outstanding) continue;
+    const toks = b.name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(t => t.length >= 3 && !NAME_STOP.has(t));
+    let s = 0, inv = null; const why = [];
+    if (toks.length && toks.every(t => c.text.includes(t))) { s += 3; why.push('name'); } else if (toks.some(t => t.length >= 4 && c.text.includes(t))) { s += 1; why.push('part of name'); }
+    const mine = invs.filter(i => i.bookId === b.id);
+    const num = mine.find(i => { const k = i.number.toLowerCase().replace(/[^a-z0-9]/g, ''); return k.length >= 3 && /\d/.test(k) && c.compact.includes(k); });
+    if (num) { s += 3; why.push('invoice ' + num.number); inv = num; }
+    const amt = mine.find(i => i.balance === c.amount);
+    if (amt) { s += 2; why.push('amount'); inv ||= amt; } else if (b.outstanding === c.amount) { s += 2; why.push('total due'); }
+    if (s > (best?.s ?? 0)) best = { b, s, why, inv: inv && c.amount <= inv.balance ? inv : null };
+  }
+  return best && best.s >= 3 ? best : null;
+}
+function bankDialog(info) {
+  const wid = info.workspace.id, err = errBox(), preview = h('div', { class: 'stack' });
+  const file = h('input', { id: 'bank-file', type: 'file', class: 'input', accept: '.xlsx,.xls,.csv' });
+  const go_ = h('button', { class: 'btn primary', disabled: true }, 'Record payments');
+  let rows = [];
+  file.addEventListener('change', async () => {
+    err.hidden = true; preview.replaceChildren(); go_.disabled = true; rows = [];
+    const f = file.files[0]; if (!f) return;
+    try {
+      await loadXlsx();
+      const wb = XLSX.read(await f.arrayBuffer(), READ);
+      const p = parseBank(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' }));
+      if (p.error) return showErr(err, new Error(p.error));
+      if (!p.credits.length) return showErr(err, new Error('No money received in that file.'));
+      const [{ books }, { invoices, refs }] = await Promise.all([api('GET', `/api/w/${wid}/books`), api('GET', `/api/w/${wid}/open-invoices`)]);
+      const owing = books.filter(b => b.outstanding).sort((a, b) => a.name.localeCompare(b.name)), seen = new Set(refs);
+      rows = p.credits.map(c => {
+        const m = bankMatch(c, owing, invoices), dup = c.ref && seen.has('Bank ' + c.ref);
+        const pick = h('select', { class: 'input sm', 'aria-label': 'Customer for this credit' }, h('option', { value: '' }, 'Not a customer payment'), owing.map(b => h('option', { value: b.id, selected: m?.b.id === b.id }, `${b.name} · ${rs(b.outstanding)}`)));
+        const box = h('input', { type: 'checkbox', checked: !!m && !dup, 'aria-label': 'Record this payment' });
+        pick.addEventListener('change', () => { box.checked = !!pick.value; count(); });
+        box.addEventListener('change', count);
+        return { c, m, pick, box, dup, tr: h('tr', null, h('td', null, box), h('td', { class: 'small' }, dayLabel(c.on)), h('td', { class: 'num r' }, rs(c.amount)), h('td', { class: 'small num' }, c.ref || '–'), h('td', null, pick),
+          h('td', { class: 'tiny faint' }, dup ? 'Already recorded' : m ? 'Matched on ' + m.why.join(', ') : 'No match')) };
+      });
+      const matched = rows.filter(r => r.m && !r.dup).length;
+      preview.append(h('div', { class: 'okmsg' }, `${p.credits.length} credits in the file; ${matched} matched to customers.`),
+        h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, ['', 'Date', 'Amount', 'Reference', 'Customer', ''].map(x => h('th', null, x)))), h('tbody', null, rows.map(r => r.tr)))));
+      count();
+    } catch (e) { showErr(err, e); }
+  });
+  const count = () => { const n = rows.filter(r => r.box.checked && r.pick.value).length; go_.disabled = !n; go_.textContent = n ? `Record ${n} payment${n === 1 ? '' : 's'}` : 'Record payments'; };
+  dialog('Match bank statement', h('div', { class: 'form wide' },
+    h('p', { class: 'small muted', style: 'margin:0' }, 'Download your bank statement as Excel or CSV and choose it here. Money received is matched to customers by name, invoice number and amount. Check the matches, then record them in one go. The file is read in your browser: only the amount, date, bank reference and customer are saved.'),
+    err, field('Bank statement (Excel or CSV)', file), preview), close => {
+    go_.addEventListener('click', busy(go_, async () => {
+      const todo = rows.filter(r => r.box.checked && r.pick.value), made = [];
+      let failed = 0;
+      for (const r of todo) {
+        const bid = r.pick.value, inv = r.m?.b.id === bid ? r.m.inv : null;
+        try {
+          const x = await api('POST', `/api/w/${wid}/books/${bid}/payments`, { amount: r.c.amount, paidOn: r.c.on > todayIST() ? todayIST() : r.c.on, note: r.c.ref ? 'Bank ' + r.c.ref : 'Bank statement', invoiceId: inv?.id });
+          made.push(...x.payments.map(id => [bid, id])); r.box.checked = false; r.tr.lastChild.textContent = 'Recorded';
+        } catch (e) { failed++; r.tr.lastChild.textContent = e.message; }
+      }
+      count();
+      const undo = { label: 'Undo', run: async () => { try { for (const [bid, id] of made) await api('DELETE', `/api/w/${wid}/books/${bid}/payments/${id}`); toast('Those payments were removed.'); refresh(); } catch (e) { toast(e.message, true); } } };
+      if (!failed) close();
+      toast(`Recorded ${todo.length - failed} payment${todo.length - failed === 1 ? '' : 's'}${failed ? `; ${failed} could not be recorded (see the list)` : ''}.`, !!failed, made.length ? undo : null);
+      refresh();
+    }));
+    return [h('button', { class: 'btn ghost', onclick: close }, 'Close'), go_];
+  });
 }
 function emptyBoard(info) {
   if (info.permissions['invoices.import']) return [h('strong', null, 'Bring in your unpaid invoices'),
@@ -434,8 +745,9 @@ function emptyBoard(info) {
   return [h('strong', null, 'No customers assigned to you yet'), h('span', null, 'Ask an admin to assign you.')];
 }
 function bookForm(b = {}) {
-  const f = { name: input('b-name', { value: b.name || '', required: true, maxlength: 120 }), email: input('b-email', { type: 'email', value: b.contactEmail || '' }), phone: input('b-phone', { value: b.contactPhone || '', inputmode: 'tel' }), notes: h('textarea', { id: 'b-notes', class: 'input', maxlength: 4000 }, b.notes || '') };
-  return { f, node: h('div', { class: 'form' }, field('Name', f.name), h('div', { class: 'grid2' }, field('Accounts email', f.email, 'Statements and reminders go here.'), field('Phone', f.phone)), field('Notes', f.notes, 'Private to your team.')), values: () => ({ name: f.name.value, contactEmail: f.email.value, contactPhone: f.phone.value, notes: f.notes.value }) };
+  const f = { name: input('b-name', { value: b.name || '', required: true, maxlength: 120 }), email: input('b-email', { type: 'email', value: b.contactEmail || '' }), phone: input('b-phone', { value: b.contactPhone || '', inputmode: 'tel' }), limit: rupeeInput('b-limit', { value: b.creditLimit ? String(b.creditLimit / 100) : '', placeholder: 'No limit' }), notes: h('textarea', { id: 'b-notes', class: 'input', maxlength: 4000 }, b.notes || '') };
+  return { f, node: h('div', { class: 'form' }, field('Name', f.name), h('div', { class: 'grid2' }, field('Accounts email', f.email, 'Statements and reminders go here.'), field('Phone', f.phone, 'With country code for WhatsApp, like +91 98…')), field('Credit limit (₹)', f.limit, 'Above this, or 60 days late, they are flagged “Hold supply”.'), field('Notes', f.notes, 'Private to your team.')),
+    values: () => ({ name: f.name.value, contactEmail: f.email.value, contactPhone: f.phone.value, notes: f.notes.value, creditLimit: f.limit.value.trim() ? parseRupees(f.limit.value) : null }) };
 }
 function addBookDialog(info) {
   const n = nouns(), form = bookForm(), err = errBox();
@@ -465,6 +777,8 @@ const normHead = s => String(s ?? '').toLowerCase().replace(/\s+/g, ' ').replace
 const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
 const ymd = (y, m, d) => { const t = new Date(Date.UTC(y, m - 1, d)); return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d && y > 1990 && y < 2100 ? t.toISOString().slice(0, 10) : null; };
 const yr = s => { const y = +s; return s.length <= 2 ? 2000 + y : y; };
+// raw: CSV text stays as typed, so toDay reads 05-11-2026 as 5 November (SheetJS would guess the US 11 May).
+const READ = { cellDates: true, raw: true };
 function toDay(v) {
   if (v instanceof Date && !isNaN(v)) { const t = new Date(v.getTime() + 60e3); return ymd(t.getFullYear(), t.getMonth() + 1, t.getDate()); }
   if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Date.UTC(1899, 11, 30) + Math.round(v) * 864e5).toISOString().slice(0, 10);
@@ -528,7 +842,7 @@ function importDialog(info) {
     const f = file.files[0]; if (!f) return;
     try {
       await loadXlsx();
-      const wb = XLSX.read(await f.arrayBuffer(), { cellDates: true });
+      const wb = XLSX.read(await f.arrayBuffer(), READ);
       const grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
       const p = parseSheet(grid);
       if (p.error) return showErr(err, new Error(p.error));
@@ -573,19 +887,22 @@ async function pageBook(info, bid) {
   const d = await api('GET', base), { book, canEdit } = d;
   const open = d.invoices.filter(i => i.balance > 0), total = open.reduce((s, i) => s + i.balance, 0), overdue = open.filter(i => i.daysLate > 0).reduce((s, i) => s + i.balance, 0);
   const act = (label, fn, cls = 'btn') => { const b = h('button', { class: cls }, label); b.addEventListener('click', busy(b, async () => { try { await fn(); } catch (e) { toast(e.message, true); } })); return b; };
+  const udyam = !!info.workspace.udyam, interest = d.invoices.reduce((s, i) => s + (i.interest || 0), 0);
 
   // invoices
   const invRows = d.invoices.map(i => h('tr', { class: i.balance ? '' : 'paid' },
     h('td', { class: 'num' }, i.number), h('td', { class: 'small' }, dayLabel(i.issuedOn)), h('td', { class: 'small' }, dayLabel(i.dueOn)),
     h('td', { class: 'num r' }, rs(i.amount)), h('td', { class: 'num r' }, i.balance ? rs(i.balance) : '–'),
-    h('td', null, !i.balance ? h('span', { class: 'pill good' }, 'Paid') : i.daysLate > 0 ? h('span', { class: 'pill bad' }, lateText(i.daysLate)) : h('span', { class: 'tiny faint' }, lateText(i.daysLate))),
+    udyam ? h('td', { class: 'num r small' }, i.interest ? rs(i.interest) : '–') : null,
+    h('td', null, h('div', { class: 'chips' }, !i.balance ? h('span', { class: 'pill good' }, 'Paid') : i.daysLate > 0 ? h('span', { class: 'pill bad' }, lateText(i.daysLate)) : h('span', { class: 'tiny faint' }, lateText(i.daysLate)),
+      i.gstBy ? h('span', { class: 'pill warn', title: 'If unpaid 180 days after the invoice date, the customer must reverse the GST input credit (Rule 37)' }, 'GST credit at risk ' + dayLabel(i.gstBy)) : null)),
     h('td', { class: 'r' }, canEdit ? h('button', { class: 'btn sm ghost', 'aria-label': 'Delete invoice ' + i.number, title: 'Delete invoice', onclick: () => dialog(`Delete invoice ${i.number}?`, h('p', null, 'Its payments are removed too. If it came from an import, importing again brings it back.'), close => {
       const b = act('Delete', async () => { await api('DELETE', `${base}/invoices/${i.id}`); close(); toast('Invoice deleted.'); route(); }, 'btn danger');
       return [h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), b];
     }) }, '×') : null)));
   const invoices = h('section', { class: 'panel stack' },
     h('div', { class: 'spread' }, h('h2', null, 'Invoices'), canEdit ? h('button', { class: 'btn sm', onclick: () => addInvoiceDialog(base) }, 'Add invoice') : null),
-    d.invoices.length ? h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Invoice'), h('th', null, 'Date'), h('th', null, 'Due'), h('th', { class: 'r' }, 'Amount'), h('th', { class: 'r' }, 'Balance'), h('th', null, 'Status'), h('th', null, ''))), h('tbody', null, invRows)))
+    d.invoices.length ? h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Invoice'), h('th', null, 'Date'), h('th', null, 'Due'), h('th', { class: 'r' }, 'Amount'), h('th', { class: 'r' }, 'Balance'), udyam ? h('th', { class: 'r', title: 'MSMED Act section 16: three times the RBI bank rate, compounded monthly, from day 46' }, 'Interest') : null, h('th', null, 'Status'), h('th', null, ''))), h('tbody', null, invRows)))
       : h('p', { class: 'muted small', style: 'margin:0' }, 'No invoices yet. Add one, or import them from Tally or Excel.'));
 
   // follow-ups
@@ -596,12 +913,12 @@ async function pageBook(info, bid) {
   const seg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Kind of follow-up' }, [['note', 'Note'], ['call', 'Call'], ['promise', 'Promise to pay']].map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(v === kind), 'data-v': v }, l)));
   seg.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; kind = b.dataset.v; [...seg.children].forEach(x => x.setAttribute('aria-pressed', String(x === b))); whenField.hidden = kind !== 'promise'; });
   const addFu = act('Add to log', async () => { await api('POST', `${base}/activities`, { kind, text: text.value, ...(kind === 'promise' ? { promiseOn: when.value } : {}) }); toast(kind === 'promise' ? 'Promise saved. Reminders wait until that date.' : 'Added.'); route(); }, 'btn primary sm');
-  const KIND = { note: 'Note', call: 'Call', promise: 'Promise', reminder: 'Email', payment: 'Payment' };
+  const KIND = { note: 'Note', call: 'Call', promise: 'Promise', reminder: 'Email', payment: 'Payment', whatsapp: 'WhatsApp', customer: 'Customer' };
   const followups = h('section', { class: 'panel stack' }, h('h2', null, 'Follow-ups'),
     book.promiseOn ? h('div', { class: 'row' }, h('span', { class: book.promiseOn >= d.today ? 'pill good' : 'pill bad' }, (book.promiseOn >= d.today ? 'Promised by ' : 'Promise missed: ') + dayLabel(book.promiseOn)), book.promiseNote ? h('span', { class: 'small muted' }, book.promiseNote) : null,
       canEdit ? act('Clear', async () => { await api('DELETE', `${base}/promise`); route(); }, 'btn sm ghost') : null) : null,
     canEdit ? h('div', { class: 'form' }, seg, field('What happened', text), whenField, h('div', null, addFu)) : null,
-    d.activities.length ? h('ul', { class: 'log' }, d.activities.map(a => h('li', null, h('span', { class: 'pill' + (a.kind === 'payment' ? ' good' : a.kind === 'promise' ? ' warn' : '') }, KIND[a.kind] || a.kind),
+    d.activities.length ? h('ul', { class: 'log' }, d.activities.map(a => h('li', null, h('span', { class: 'pill' + (a.kind === 'payment' ? ' good' : a.kind === 'promise' ? ' warn' : a.kind === 'customer' ? ' bad' : '') }, KIND[a.kind] || a.kind),
       h('div', null, h('div', null, a.text), h('div', { class: 'tiny faint' }, `${a.by || 'Someone'} · ${fmtDate(a.at)}`))))) : h('p', { class: 'small muted', style: 'margin:0' }, 'Nothing logged yet.'));
 
   // payments
@@ -639,16 +956,20 @@ async function pageBook(info, bid) {
   }) }, 'Archive') : null;
 
   const remind = canEdit && total && book.contactEmail ? act('Email statement now', async () => { await api('POST', `${base}/remind`, {}); toast(`Statement sent to ${book.contactEmail}.`); route(); }) : null;
+  const wa = canEdit && total && waNumber(book.contactPhone) ? act('WhatsApp', async () => { await whatsapp(wid, bid); route(); }) : null;
+  const casePack = total && udyam ? h('a', { class: 'btn ghost', href: `#/w/${wid}/books/${bid}/case`, title: 'A dated record for the MSME Samadhaan portal' }, 'Case pack') : null;
   const pay = canEdit && total ? h('button', { class: 'btn primary', onclick: () => paymentDialog(base, open, total) }, 'Record payment') : null;
   const oldest = open.reduce((m, i) => Math.max(m, i.daysLate), 0);
   return h('div', { class: 'stack' },
-    h('div', { class: 'page-head' }, h('div', null, h('a', { href: '#/w/' + wid, class: 'small' }, '← All ' + n.many), h('h1', null, book.name), book.contactEmail ? h('div', { class: 'small muted' }, book.contactEmail) : null), h('div', { class: 'row' }, remind, pay)),
+    h('div', { class: 'page-head' }, h('div', null, h('a', { href: '#/w/' + wid, class: 'small' }, '← All ' + n.many), h('h1', null, book.name), book.contactEmail ? h('div', { class: 'small muted' }, book.contactEmail) : null), h('div', { class: 'row' }, casePack, wa, remind, pay)),
     canEdit && total && !book.contactEmail ? h('div', { class: 'note' }, 'Add their accounts email below so statements and reminders can be sent.') : null,
+    book.stop ? h('div', { class: 'banner bad' }, h('span', { class: 'pill bad' }, 'Hold supply'), book.stop === 'limit' ? `They owe ${rs(total)}, over their ${rs(book.creditLimit)} credit limit. Collect before the next dispatch.` : `An invoice is ${book.daysLate} days late. Collect before the next dispatch.`) : null,
     h('div', { class: 'statbar static' },
       h('div', null, h('span', { class: 'small muted' }, 'Outstanding'), h('span', { class: 'v' }, rs(total)), h('span', { class: 'tiny faint' }, `${open.length} open invoice${open.length === 1 ? '' : 's'}`)),
       h('div', null, h('span', { class: 'small muted' }, 'Overdue'), h('span', { class: 'v' + (overdue ? ' late' : '') }, rs(overdue)), h('span', { class: 'tiny faint' }, oldest ? `oldest ${oldest} days` : 'nothing late')),
       h('div', null, h('span', { class: 'small muted' }, 'Last reminder'), h('span', { class: 'v sm' }, book.lastRemindedOn ? dayLabel(book.lastRemindedOn) : '–'), h('span', { class: 'tiny faint' }, book.remindersPaused ? 'paused for this customer' : info.workspace.remindersOn ? 'automatic reminders on' : 'automatic reminders off')),
-      h('div', null, h('span', { class: 'small muted' }, 'Promise'), h('span', { class: 'v sm' }, book.promiseOn ? dayLabel(book.promiseOn) : '–'), h('span', { class: 'tiny faint' }, book.promiseOn ? (book.promiseOn >= d.today ? 'reminders wait until then' : 'missed') : 'none'))),
+      h('div', null, h('span', { class: 'small muted' }, 'Promise'), h('span', { class: 'v sm' }, book.promiseOn ? dayLabel(book.promiseOn) : '–'), h('span', { class: 'tiny faint' }, book.promiseOn ? (book.promiseOn >= d.today ? 'reminders wait until then' : 'missed') : 'none')),
+      udyam && interest ? h('div', null, h('span', { class: 'small muted' }, 'MSME interest'), h('span', { class: 'v sm' }, rs(interest)), h('span', { class: 'tiny faint' }, 'owed by law on late invoices')) : null),
     invoices,
     h('div', { class: 'grid2' }, h('div', { class: 'stack' }, followups, payments), h('div', { class: 'stack' }, statement,
       h('section', { class: 'panel stack' }, h('h2', null, 'Details'), err, form.node, h('label', { class: 'row small', for: 'b-paused' }, paused, 'Pause automatic reminders for this customer'), h('div', { class: 'row' }, saveBtn, archive)),
@@ -668,7 +989,12 @@ function paymentDialog(base, open, total) {
   inv.addEventListener('change', () => { const i = open.find(x => x.id === inv.value); amt.value = ((i ? i.balance : total) / 100).toFixed(2); });
   dialog('Record payment', h('div', { class: 'form' }, err, h('div', { class: 'grid2' }, field('Amount (₹)', amt), field('Received on', on)), field('Apply to', inv), field('Reference', note)), close => {
     const b = h('button', { class: 'btn primary' }, 'Record');
-    b.addEventListener('click', busy(b, async () => { try { await api('POST', `${base}/payments`, { amount: parseRupees(amt.value), paidOn: on.value, note: note.value || undefined, invoiceId: inv.value || undefined }); close(); toast('Payment recorded.'); route(); } catch (e) { showErr(err, e); } }));
+    b.addEventListener('click', busy(b, async () => {
+      try {
+        const r = await api('POST', `${base}/payments`, { amount: parseRupees(amt.value), paidOn: on.value, note: note.value || undefined, invoiceId: inv.value || undefined }); close();
+        toast('Payment recorded.', false, { label: 'Undo', run: async () => { try { for (const id of r.payments) await api('DELETE', `${base}/payments/${id}`); toast('Payment removed.'); route(); } catch (e) { toast(e.message, true); } } }); route();
+      } catch (e) { showErr(err, e); }
+    }));
     return [h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), b];
   });
 }
@@ -682,16 +1008,98 @@ async function pageStatement(token) {
   root.replaceChildren(h('div', { class: 'stmt' }, h('div', { class: 'stmt-in' },
     h('div', { class: 'spread' }, h('span', { class: 'eyebrow' }, 'Statement of account'), h('button', { class: 'btn sm ghost no-print', onclick: () => print() }, 'Print or save PDF')),
     h('h1', null, s.company), h('p', { class: 'muted', style: 'margin:0' }, `For ${s.customer} · as on ${dayLabel(s.today)}`),
-    s.lines.length ? h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Invoice'), h('th', null, 'Date'), h('th', null, 'Due'), h('th', { class: 'r' }, 'Balance'), h('th', null, ''))),
-      h('tbody', null, s.lines.map(l => h('tr', null, h('td', { class: 'num' }, l.number), h('td', { class: 'small' }, dayLabel(l.issuedOn)), h('td', { class: 'small' }, dayLabel(l.dueOn)), h('td', { class: 'num r' }, rs(l.balance)), h('td', null, l.daysLate > 0 ? h('span', { class: 'pill bad' }, lateText(l.daysLate)) : h('span', { class: 'tiny faint' }, lateText(l.daysLate)))))),
-      h('tfoot', null, h('tr', null, h('td', null, h('b', null, 'Total outstanding')), h('td', null), h('td', null), h('td', { class: 'num r' }, h('b', null, rs(s.total))), h('td', null)))))
+    s.lines.length ? h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Invoice'), h('th', null, 'Date'), h('th', null, 'Due'), h('th', { class: 'r' }, 'Balance'), s.interest ? h('th', { class: 'r' }, 'Interest') : null, h('th', null, ''))),
+      h('tbody', null, s.lines.map(l => h('tr', null, h('td', { class: 'num' }, l.number), h('td', { class: 'small' }, dayLabel(l.issuedOn)), h('td', { class: 'small' }, dayLabel(l.dueOn)), h('td', { class: 'num r' }, rs(l.balance)), s.interest ? h('td', { class: 'num r small' }, l.interest ? rs(l.interest) : '–') : null,
+        h('td', null, h('div', { class: 'chips' }, l.daysLate > 0 ? h('span', { class: 'pill bad' }, lateText(l.daysLate)) : h('span', { class: 'tiny faint' }, lateText(l.daysLate)), l.gstBy ? h('span', { class: 'pill warn' }, 'Pay by ' + dayLabel(l.gstBy) + ' to keep your GST credit') : null))))),
+      h('tfoot', null, h('tr', null, h('td', null, h('b', null, 'Total outstanding')), h('td', null), h('td', null), h('td', { class: 'num r' }, h('b', null, rs(s.total))), s.interest ? h('td', { class: 'num r small' }, rs(s.interest)) : null, h('td', null)))))
       : h('div', { class: 'okmsg' }, 'Nothing is outstanding. Thank you!'),
     s.upi ? h('div', { class: 'panel stmt-pay' }, s.qr ? h('img', { class: 'qr', alt: 'UPI QR code', width: 160, height: 160, src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(s.qr) }) : null,
       h('div', { class: 'stack', style: 'gap:8px' }, h('strong', null, `Pay ${rs(s.total)} by UPI`), h('span', { class: 'small muted' }, 'Scan with any UPI app, or tap the button on your phone. Then reply to the email with the reference number.'),
         h('div', null, h('a', { class: 'btn primary', href: s.upi }, 'Pay with UPI app')))) : null,
-    s.udyam ? h('p', { class: 'small muted' }, `${s.company} is a registered micro or small enterprise (Udyam ${s.udyam}). Under the MSMED Act, 2006, payment is due within 45 days of acceptance, and buyers can deduct the expense for income tax only once it is paid (section 43B(h)).`) : null,
+    s.lines.length ? replyPanel(token, s) : null,
+    s.lines.some(l => l.gstBy) ? h('p', { class: 'small muted' }, 'GST: if an invoice is not paid within 180 days of its date, the input tax credit taken on it must be reversed with interest (CGST Rule 37). It can be claimed again once paid.') : null,
+    s.udyam ? h('p', { class: 'small muted' }, `${s.company} is a registered micro or small enterprise (Udyam ${s.udyam}). Under the MSMED Act, 2006, payment is due within 45 days of acceptance; after that, interest at three times the RBI bank rate (${s.msmeRate}% a year), compounded monthly, is payable by law (section 16). Buyers can deduct the expense for income tax only once it is paid (section 43B(h)).`) : null,
     h('p', { class: 'small muted' }, 'Questions about this statement? ', s.contact ? ['Write to ', h('a', { href: 'mailto:' + s.contact }, s.contact), '.'] : 'Reply to the email it came with.'),
     h('p', { class: 'tiny faint no-print' }, 'Sent with ', h('a', { href: '/' }, G.appName), ', receivables follow-up for Indian businesses.'))));
+}
+
+// The customer answers on the statement: a date they will pay, a payment already made, or a question about an invoice.
+function replyPanel(token, s) {
+  const err = errBox(), body = h('div', { class: 'form' });
+  let kind = 'promise';
+  const tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'Reply' }, [['promise', 'I will pay on'], ['paid', 'I have paid'], ['dispute', 'Question an invoice']].map(([v, l]) => h('button', { type: 'button', 'aria-pressed': String(v === kind), 'data-v': v }, l)));
+  const f = {
+    on: input('rp-on', { type: 'date', min: s.today, max: addDays(s.today, 90), value: addDays(s.today, 7) }), note: input('rp-note', { maxlength: 300, placeholder: 'Optional' }),
+    amt: rupeeInput('rp-amt', { value: (s.total / 100).toFixed(2) }), paidOn: input('rp-paid', { type: 'date', max: s.today, value: s.today }), utr: input('rp-utr', { maxlength: 30, placeholder: 'UTR or reference number', autocomplete: 'off' }),
+    inv: h('select', { id: 'rp-inv', class: 'input' }, s.lines.map(l => h('option', { value: l.number }, `${l.number} · ${rs(l.balance)}`))), why: h('textarea', { id: 'rp-why', class: 'input', rows: 2, maxlength: 500, placeholder: 'Goods returned, rate differs from the order, already paid…' }),
+  };
+  const draw = () => body.replaceChildren(...(kind === 'promise' ? [field('Date', f.on), field('Note', f.note)] : kind === 'paid' ? [h('div', { class: 'grid2' }, field('Amount (₹)', f.amt), field('Paid on', f.paidOn)), field('Bank reference', f.utr, 'The UTR from your bank or UPI app.')] : [field('Invoice', f.inv), field('What is wrong?', f.why)]));
+  tabs.addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; kind = b.dataset.v; [...tabs.children].forEach(x => x.setAttribute('aria-pressed', String(x === b))); err.hidden = true; draw(); });
+  const send = h('button', { class: 'btn primary' }, 'Send');
+  const panel = h('section', { class: 'panel stack no-print' }, h('h2', null, `Reply to ${s.company}`), tabs, err, body, h('div', null, send));
+  send.addEventListener('click', busy(send, async () => {
+    err.hidden = true;
+    try {
+      const x = kind === 'promise' ? { kind, on: f.on.value, note: f.note.value } : kind === 'paid' ? { kind, amount: parseRupees(f.amt.value), on: f.paidOn.value, utr: f.utr.value.replace(/\s/g, '') } : { kind, invoice: f.inv.value, note: f.why.value };
+      await api('POST', `/api/public/statement/${encodeURIComponent(token)}/reply`, x);
+      panel.replaceChildren(h('div', { class: 'okmsg' }, kind === 'promise' ? `Thank you. ${s.company} will expect payment by ${dayLabel(f.on.value)}.` : kind === 'paid' ? `Thank you. ${s.company} will check the payment and update this statement.` : `Sent. ${s.company} will look into invoice ${f.inv.value}.`));
+    } catch (e) { showErr(err, e); }
+  }));
+  draw();
+  return panel;
+}
+
+/* ================================================================ forecast and payment habits */
+async function pageInsights(info) {
+  const wid = info.workspace.id, d = await api('GET', `/api/w/${wid}/insights`);
+  const cols = [...d.weeks.map((v, i) => [['This week', 'Next week', 'In 2 weeks', 'In 3 weeks'][i], v, addDays(d.today, i * 7)]), ['Later', d.later]];
+  const max = Math.max(1, ...cols.map(c => c[1])), sum = d.weeks.reduce((a, b) => a + b, 0);
+  return h('div', { class: 'stack' },
+    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, info.workspace.name), h('h1', null, 'Forecast'), h('div', { class: 'small muted' }, d.scope === 'all' ? 'All customers' : 'Customers assigned to you'))),
+    h('section', { class: 'panel stack' },
+      h('div', { class: 'spread' }, h('h2', null, 'Expected in the next 4 weeks'), h('b', { class: 'num' }, roll(wid + 'fc', sum, rs))),
+      h('div', { class: 'fc', role: 'img', 'aria-label': cols.map(c => `${c[0]}: ${rs(c[1])}`).join(', ') }, cols.map(([l, v, from]) => h('div', { class: 'fc-col' + (from ? '' : ' later') },
+        h('b', { class: 'num small' }, v ? rs(v) : '–'), h('span', { class: 'fc-bar', style: `height:${Math.max(2, Math.round(v / max * 100))}%` }), h('span', { class: 'tiny muted' }, l), from ? h('span', { class: 'tiny faint' }, 'from ' + dayLabel(from).slice(0, 6)) : null))),
+      h('p', { class: 'tiny faint', style: 'margin:0' }, 'An estimate: each unpaid invoice is placed on its promise date, or on its due date pushed back by how late that customer usually pays.')),
+    h('section', { class: 'panel stack' }, h('h2', null, 'Payment habits'), h('p', { class: 'small muted', style: 'margin:0' }, 'Last 12 months. Days late is weighted by amount; a promise is kept when a payment arrives by the promised date.'),
+      d.habits.length ? h('div', { class: 'tbl-wrap' }, h('table', null, h('thead', null, h('tr', null, h('th', null, 'Customer'), h('th', { class: 'r' }, 'Outstanding'), h('th', { class: 'r' }, 'Usually pays'), h('th', { class: 'r' }, 'Payments'), h('th', { class: 'r' }, 'Promises kept'))),
+        h('tbody', null, d.habits.map(x => h('tr', null, h('td', null, h('a', { href: `#/w/${wid}/books/${x.id}` }, x.name)), h('td', { class: 'num r' }, x.outstanding ? rs(x.outstanding) : '–'),
+          h('td', { class: 'num r' }, x.avgLate == null ? '–' : x.avgLate ? h('span', { class: x.avgLate > 30 ? 'late' : '' }, `${x.avgLate} days late`) : 'on time'), h('td', { class: 'num r' }, x.payments || '–'),
+          h('td', { class: 'num r' }, x.promises ? h('span', { class: x.kept / x.promises < 0.5 ? 'late' : '' }, `${x.kept} of ${x.promises}`) : '–'))))))
+        : h('p', { class: 'small muted', style: 'margin:0' }, 'Nothing yet. Habits build up as payments are recorded.')));
+}
+
+/* ================================================================ Samadhaan case pack */
+// A dated, printable record of a delayed payment for the MSME Samadhaan portal (samadhaan.msme.gov.in): who, what is
+// owed, the interest the MSMED Act adds, and every follow-up. The supplier files it themselves.
+async function pageCase(info, bid) {
+  const wid = info.workspace.id, w = info.workspace, d = await api('GET', `/api/w/${wid}/books/${bid}?full=1`), b = d.book;
+  const open = d.invoices.filter(i => i.balance > 0), principal = open.reduce((s, i) => s + i.balance, 0), interest = open.reduce((s, i) => s + i.interest, 0);
+  const tbl = (head, rows, foot) => h('table', null, h('thead', null, h('tr', null, head.map(x => h('th', { class: /Amount|Balance|Interest|Paid/.test(x) ? 'r' : '' }, x)))), h('tbody', null, rows), foot ? h('tfoot', null, foot) : null);
+  document.title = `Case pack · ${b.name}`;
+  root.replaceChildren(h('div', { class: 'stmt case' }, h('div', { class: 'stmt-in' },
+    h('div', { class: 'spread no-print' }, h('a', { href: `#/w/${wid}/books/${bid}`, class: 'small' }, '← ' + b.name), h('button', { class: 'btn sm', onclick: () => print() }, 'Print or save PDF')),
+    h('span', { class: 'eyebrow' }, 'Delayed payment record · MSMED Act, 2006'), h('h1', null, `${w.name} v. ${b.name}`), h('p', { class: 'muted', style: 'margin:0' }, `Prepared on ${dayLabel(d.today)}`),
+    w.udyam ? null : h('div', { class: 'banner bad no-print' }, h('span', { class: 'pill bad' }, 'Udyam missing'), 'The Samadhaan portal needs your Udyam number. Add it in Settings.'),
+    h('div', { class: 'grid2' },
+      h('section', { class: 'panel stack' }, h('h2', null, 'Supplier'), h('div', null, h('b', null, w.name)), h('div', { class: 'small' }, 'Udyam: ', w.udyam || '–'), w.replyTo ? h('div', { class: 'small' }, w.replyTo) : null),
+      h('section', { class: 'panel stack' }, h('h2', null, 'Buyer'), h('div', null, h('b', null, b.name)), b.contactEmail ? h('div', { class: 'small' }, b.contactEmail) : null, b.contactPhone ? h('div', { class: 'small' }, b.contactPhone) : null)),
+    h('div', { class: 'statbar static' },
+      h('div', null, h('span', { class: 'small muted' }, 'Principal unpaid'), h('span', { class: 'v' }, rs(principal))),
+      h('div', null, h('span', { class: 'small muted' }, 'Interest to date'), h('span', { class: 'v' }, rs(interest)), h('span', { class: 'tiny faint' }, d.msmeRate ? `${d.msmeRate}% a year, compounded monthly` : '')),
+      h('div', null, h('span', { class: 'small muted' }, 'Total claim'), h('span', { class: 'v' }, rs(principal + interest)))),
+    h('section', { class: 'stack' }, h('h2', null, 'Unpaid invoices'), h('div', { class: 'tbl-wrap' }, tbl(['Invoice', 'Date', 'Due', 'Days late', 'Amount', 'Balance', 'Interest'],
+      open.map(i => h('tr', null, h('td', { class: 'num' }, i.number), h('td', { class: 'small' }, dayLabel(i.issuedOn)), h('td', { class: 'small' }, dayLabel(i.dueOn)), h('td', { class: 'num' }, i.daysLate > 0 ? i.daysLate : '–'), h('td', { class: 'num r' }, rs(i.amount)), h('td', { class: 'num r' }, rs(i.balance)), h('td', { class: 'num r' }, rs(i.interest)))),
+      h('tr', null, h('td', { colspan: 5 }, h('b', null, 'Total')), h('td', { class: 'num r' }, h('b', null, rs(principal))), h('td', { class: 'num r' }, h('b', null, rs(interest))))))),
+    d.payments.length ? h('section', { class: 'stack' }, h('h2', null, 'Payments received'), h('div', { class: 'tbl-wrap' }, tbl(['Date', 'Invoice', 'Amount', 'Reference'],
+      d.payments.map(p => h('tr', null, h('td', { class: 'small' }, dayLabel(p.paidOn)), h('td', { class: 'num' }, p.invoice), h('td', { class: 'num r' }, rs(p.amount)), h('td', { class: 'small' }, p.note)))))) : null,
+    h('section', { class: 'stack' }, h('h2', null, 'Follow-up record'), d.activities.length ? h('div', { class: 'tbl-wrap' }, tbl(['When', 'What', 'By'],
+      [...d.activities].reverse().map(a => h('tr', null, h('td', { class: 'small nowrap' }, fmtDate(a.at)), h('td', { class: 'small' }, a.text), h('td', { class: 'small' }, a.by || '–'))))) : h('p', { class: 'small muted' }, 'Nothing logged.')),
+    h('section', { class: 'panel stack' }, h('h2', null, 'Filing on MSME Samadhaan'), h('ol', { class: 'small', style: 'margin:0; padding-left:1.2rem' },
+      h('li', null, 'Sign in at samadhaan.msme.gov.in with your Udyam number and file a delayed payment application against the buyer.'),
+      h('li', null, 'Attach the invoices, delivery proof (challans, LRs or signed receipts) and this record.'),
+      h('li', null, 'The Facilitation Council first tries conciliation; if that fails it arbitrates. Its award carries the interest under section 16.')),
+      h('p', { class: 'tiny faint', style: 'margin:0' }, `Interest is computed from the due date, or 45 days after the invoice date if that is earlier, at three times the RBI bank rate. Check the rate and the acceptance dates before filing. This record is not legal advice.`)))));
 }
 
 /* ================================================================ team */
@@ -805,7 +1213,7 @@ const ACTION_LABEL = { 'user.signup': 'Created account', 'user.login': 'Signed i
   'workspace.require_mfa': 'Changed the two-step requirement', 'book.created': 'Added a customer', 'book.updated': 'Edited customer details', 'book.archived': 'Archived a customer', 'book.assigned': 'Changed assignment',
   'invoice.added': 'Added an invoice', 'invoice.deleted': 'Deleted an invoice', 'invoices.imported': 'Imported invoices', 'payment.recorded': 'Recorded a payment', 'payment.deleted': 'Removed a payment',
   'book.note': 'Logged a note', 'book.call': 'Logged a call', 'book.promise': 'Logged a payment promise', 'book.promise_cleared': 'Cleared a promise', 'book.reminded': 'Emailed a statement', 'book.link_rotated': 'Replaced a statement link',
-  'workspace.collections_settings': 'Changed reminder or payment settings',
+  'workspace.collections_settings': 'Changed reminder or payment settings', 'statement.reply': 'Customer replied on a statement link', 'book.whatsapp': 'Logged a WhatsApp reminder',
   'workspace.renamed': 'Renamed workspace', 'billing.checkout_started': 'Started checkout', 'billing.cancel_requested': 'Requested cancellation' };
 async function pageActivity(info) {
   const wid = info.workspace.id;
@@ -859,6 +1267,7 @@ async function pageSettings(info) {
   }
   const w = info.workspace;
   const on = h('input', { type: 'checkbox', id: 'rem-on', checked: w.remindersOn });
+  const digest = h('input', { type: 'checkbox', id: 'rem-digest', checked: w.digestOn });
   const days = input('rem-days', { value: w.reminderDays.join(', '), placeholder: '-3, 1, 7, 15, 30' });
   const reply = input('rem-reply', { type: 'email', value: w.replyTo, maxlength: 254, placeholder: 'accounts@yourcompany.in' });
   const upi = input('rem-upi', { value: w.upiId, maxlength: 100, placeholder: 'yourcompany@okhdfcbank' });
@@ -868,7 +1277,7 @@ async function pageSettings(info) {
     err.hidden = true;
     const list = days.value.split(/[\s,]+/).filter(Boolean).map(Number);
     if (list.some(n => !Number.isInteger(n))) return showErr(err, new Error('Reminder days are whole numbers, like -3, 1, 7.'));
-    try { await api('PATCH', `/api/w/${wid}`, { remindersOn: on.checked, reminderDays: list, replyTo: reply.value, upiId: upi.value, udyam: udyam.value }); G.wsCache.clear(); toast('Saved.'); }
+    try { await api('PATCH', `/api/w/${wid}`, { remindersOn: on.checked, reminderDays: list, replyTo: reply.value, upiId: upi.value, udyam: udyam.value, digestOn: digest.checked }); G.wsCache.clear(); toast('Saved.'); }
     catch (e) { showErr(err, e); }
   }));
   const runNow = h('button', { class: 'btn', id: 'rem-run' }, 'Send due reminders now');
@@ -886,7 +1295,8 @@ async function pageSettings(info) {
     info.plan.id === 'free' ? h('p', { class: 'small muted', style: 'margin:0' }, 'Automatic reminders need Pro or Business. On Free you can still email a statement from each customer’s page. ', h('a', { href: `#/w/${wid}/billing` }, 'See plans')) : null,
     field('Send on these days', days, 'Days from the due date: -3 is three days before, 7 is a week late. Sent between 9 am and 7 pm, at most once a day per customer.'),
     h('div', { class: 'grid2' }, field('Reply-to email', reply, 'Customer replies go here.'), field('UPI ID', upi, 'Shown as a pay button and QR code on statements.')),
-    field('Udyam number (optional)', udyam, 'If you are a registered MSME, reminders mention the 45-day payment rule.'),
+    field('Udyam number (optional)', udyam, 'If you are a registered MSME, statements show the 45-day rule and the interest owed on late invoices (MSMED Act section 16), and you get a case pack for the Samadhaan portal.'),
+    h('label', { class: 'row', for: 'rem-digest' }, digest, 'Email owners a 9 am summary: money due, promises due today, customer replies, who to call'),
     h('div', { class: 'row' }, saveCol, info.plan.id === 'free' ? null : runNow),
     info.plan.id === 'free' ? null : h('p', { class: 'tiny faint', style: 'margin:0' }, 'Runs today’s automatic reminders straight away, outside the 9 am–7 pm window. Save your changes first.'));
   return h('div', { class: 'stack' }, h('div', { class: 'page-head' }, h('h1', null, 'Workspace settings')),
@@ -1090,6 +1500,8 @@ const DOCS = {
   security: () => ({ eyebrow: 'Security', title: 'How we protect your data', lead: 'Your customer list and unpaid invoices are commercial secrets. This page says exactly what we hold and how it is protected.', sections: [
     ['What we store', 'To send statements and reminders, the server keeps what you import or type in:', ['Your account: name, email, a hash of your password and your two-step sign-in settings', 'Your workspace: members and their roles, settings, your UPI ID, Udyam number and reply-to email', 'Customers: name, email, phone and notes', 'Invoices: number, dates, amount and what has been paid, plus the payments, notes, calls and promises your team records'],
       'Spreadsheets you import are read in your browser; only the rows above are sent. The file itself is not uploaded.',
+      'Bank statements you match are read in your browser too. For each credit you confirm, only the customer, amount, date and bank reference are saved, as a payment; narrations, balances and every other line stay on your computer.',
+      'When a customer replies on their statement link (a date they will pay, a payment they made with its reference, or a question about an invoice), the reply is saved in that customer’s follow-up log.',
       'Payments are not handled by us: UPI money goes directly from your customer to your UPI ID.'],
     ['Signing in', ['Passwords are hashed with scrypt, a slow, memory-hard algorithm. We never store or see them in plain text.', 'Two-step sign-in works with any authenticator app (TOTP), with one-time recovery codes. Authenticator secrets are encrypted with AES-256-GCM; recovery codes are stored only as hashes.', 'Workspace owners can require two-step sign-in for every member.', 'Sessions use HttpOnly, Secure, SameSite cookies that scripts cannot read. They expire after a period without use and after a maximum age, and you can sign out any device from your account page.', 'Changing your password signs out your other devices.', 'Sign-in, sign-up and password-reset attempts are rate limited per account and per network address.']],
     ['Inside your workspace', ['Every request is checked against the workspace it belongs to. Automated tests try to read and change other companies’ records on every route, and each attempt must be refused.', 'Four roles: owner, admin, member and viewer. Members and viewers see only the customers assigned to them.', 'An activity log records changes to members, customers, invoices, payments, settings and billing: who made them and when.']],
@@ -1104,11 +1516,12 @@ const DOCS = {
   privacy: () => ({ eyebrow: 'Privacy policy', title: 'Your privacy', lead: 'This policy explains what personal data Statement Desk handles, why, and the rights you have under India’s Digital Personal Data Protection Act, 2023.', sections: [
     ['Who we are', 'Statement Desk provides software for following up unpaid invoices. We decide how your account data is used, so for that data we are the data fiduciary. Information you add about your own customers, such as their names, emails and invoices, is processed on behalf of your company, which decides why it is used.',
       () => P('Questions or requests: ', mailLink(), '.')],
-    ['What we collect', ['Account: your name, email address, a hash of your password, and your two-step sign-in settings.', 'Workspace: its name, members and their roles, invitations (the invitee’s email address), assignments, and settings such as your UPI ID, Udyam number and reply-to email.', 'Your customers: names, emails, phone numbers and notes; their invoices, payments, and the calls, notes and payment promises your team logs.', 'Billing: your plan and the subscription and payment references from Razorpay. Card and UPI details are held by Razorpay, not by us.', 'Security records: the IP address and browser type of your signed-in sessions, and the IP address on activity-log entries.']],
-    ['Why we use it', ['To provide the service and keep your workspace working.', 'To sign you in securely and protect accounts from abuse.', 'To send emails about your account (verification, password resets, invitations and billing), and statements and reminders to your customers on your behalf.', 'To process payments for paid plans.', 'To meet legal obligations.'],
+    ['What we collect', ['Account: your name, email address, a hash of your password, and your two-step sign-in settings.', 'Workspace: its name, members and their roles, invitations (the invitee’s email address), assignments, and settings such as your UPI ID, Udyam number and reply-to email.', 'Your customers: names, emails, phone numbers, credit limits and notes; their replies on statement links; their invoices, payments, and the calls, notes and payment promises your team logs.', 'Billing: your plan and the subscription and payment references from Razorpay. Card and UPI details are held by Razorpay, not by us.', 'Security records: the IP address and browser type of your signed-in sessions, and the IP address on activity-log entries.']],
+    ['Why we use it', ['To provide the service and keep your workspace working.', 'To sign you in securely and protect accounts from abuse.', 'To send emails about your account (verification, password resets, invitations, billing and the optional morning summary for owners), and statements and reminders to your customers on your behalf.',
+      'WhatsApp reminders open in your own WhatsApp with the message typed in; we do not send them or see the chat.', 'To process payments for paid plans.', 'To meet legal obligations.'],
       'We do not sell your data, use it for advertising, or share it for anyone else’s marketing.'],
     ['Who processes it for us', ['Render: hosts the application.', 'Neon: hosts the database.', 'Brevo: sends our emails.', 'Razorpay: processes payments.'], 'These providers act on our instructions and may store data outside India.'],
-    ['Cookies and browser storage', ['One cookie keeps you signed in. It is strictly necessary and is not used for tracking.', 'Your browser’s local storage remembers preferences such as theme, density and the last workspace you opened.', 'Customer statement pages set no cookies.'], 'We do not use analytics or advertising cookies.'],
+    ['Cookies and browser storage', ['One cookie keeps you signed in. It is strictly necessary and is not used for tracking.', 'Your browser’s local storage remembers preferences such as theme, density, the last workspace you opened and customers you skipped on today’s list.', 'Customer statement pages set no cookies.'], 'We do not use analytics or advertising cookies.'],
     ['How long we keep it', ['Account and workspace data: while your account exists. Deleting your account or workspace removes it.', 'Expired sessions and sign-in links are deleted automatically.', 'Billing records may be kept longer where tax or accounting law requires.']],
     ['Your rights', ['Access: download your account data from your account page.', 'Correction: change your name and email from your account page, or ask us.', 'Erasure: delete your account from your account page, or ask us.', 'Withdraw consent: stop using the service and delete your account.', 'Nominate: name someone to exercise these rights if you cannot.', 'Grievance: complain to us, and if you are not satisfied, to the Data Protection Board of India.'],
       () => P('Our grievance officer can be reached at ', mailLink(), '. We will respond within the time the law requires.')],

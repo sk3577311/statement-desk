@@ -47,6 +47,8 @@ module.exports = {
   TRIAL_DAYS: Math.max(0, Number(env.TRIAL_DAYS ?? 90)),
   // Public contact for support, privacy requests and security reports (shown on the policy pages and in security.txt).
   CONTACT_EMAIL: env.CONTACT_EMAIL || `support@${new URL(APP_URL).hostname}`,
+  // RBI bank rate, percent. MSMED Act s.16 interest is three times this, compounded monthly. Update when the RBI changes it.
+  RBI_BANK_RATE: Number(env.RBI_BANK_RATE || 5.5),
   MAIL_FROM: env.MAIL_FROM || 'Statement Desk <no-reply@localhost>',
   RAZORPAY: {
     keyId: env.RAZORPAY_KEY_ID || '',

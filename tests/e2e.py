@@ -122,6 +122,51 @@ try:
         check('statement fits a phone screen', pub.evaluate('document.documentElement.scrollWidth - innerWidth') <= 0)
         pub.screenshot(path=os.path.join(SHOTS, 'statement_mobile.png'), full_page=True)
 
+        # The customer replies on the statement: a payment already made, with its UTR
+        pub.click('.seg button:has-text("I have paid")'); pub.fill('#rp-utr', 'UTR998877'); pub.click('section:has(#rp-utr) button:has-text("Send")')
+        pub.wait_for_selector('.okmsg:has-text("will check the payment")')
+        pg.reload(); pg.wait_for_selector('ul.log')
+        check('customer reply lands in the follow-up log', 'reference UTR998877' in pg.inner_text('ul.log'))
+
+        # Bank statement: credits matched by name and amount, read in the browser
+        BANK = os.path.join(TMP, 'bank.csv')
+        with open(BANK, 'w') as f:
+            f.write('Date,Narration,Chq./Ref.No.,Withdrawal Amt.,Credit\n')
+            f.write(f'{D(0):%d-%m-%Y},NEFT CR-SHARMA TRADERS-BANKNOTE-7781,N123456789012,,"24,000.00"\n')
+            f.write(f'{D(0):%d-%m-%Y},INTEREST CREDIT,,,120.00\n')
+        pg.goto(BASE + f'/#/w/{wid}'); pg.click('button:has-text("Match bank statement")')
+        pg.set_input_files('#bank-file', BANK); pg.wait_for_selector('.dialog .okmsg, .dialog .err:not([hidden])')
+        msg = pg.inner_text('.dialog')
+        check('bank credits matched to customers', '2 credits in the file; 1 matched' in msg and 'Matched on name, amount' in msg, msg[:300])
+        pg.click('.dialog button:has-text("Record 1 payment")'); pg.wait_for_selector('#toast:has-text("Recorded 1 payment")')
+        pg.goto(BASE + f'/#/w/{wid}/books/{bid}'); pg.wait_for_selector('h2:has-text("Payments")')
+        check('bank payment recorded with its reference, on the right invoice', 'Bank N123456789012' in pg.inner_text('section:has(h2:has-text("Payments"))') and 'Paid' in pg.inner_text('tr:has-text("INV-1077")'))
+
+        # Today: the ranked list; key 1 logs a call and moves on
+        pg.goto(BASE + f'/#/w/{wid}/today'); pg.wait_for_selector('.q-card')
+        check('today lists the overdue customer with a reason', 'Kapoor & Sons' in pg.inner_text('.q-card') and 'overdue' in pg.inner_text('.q-card'))
+        pg.wait_for_timeout(900); pg.screenshot(path=os.path.join(SHOTS, 'today.png'))
+        pg.keyboard.press('1'); pg.wait_for_selector('#toast:has-text("Call with Kapoor & Sons logged")')
+        pg.wait_for_selector('.q-card:has-text("All done for today")')
+        check('key 1 logs the call and clears the list', True)
+
+        # Command bar: type an action, undo it from the toast
+        pg.goto(BASE + f'/#/w/{wid}'); pg.wait_for_selector('td.name a')
+        pg.keyboard.press('Control+k'); pg.fill('.pal-input', 'pay 2k kapoor')
+        pg.wait_for_selector('.pal-item.on:has-text("Record ₹2,000 from Kapoor & Sons")'); pg.keyboard.press('Enter')
+        pg.wait_for_selector('#toast:has-text("₹2,000 from Kapoor & Sons recorded")')
+        pg.wait_for_selector('td.name:has-text("Kapoor") + td:has-text("40,000")')
+        pg.click('#toast .toast-act'); pg.wait_for_selector('#toast:has-text("Payment removed")')
+        pg.wait_for_selector('td.name:has-text("Kapoor") + td:has-text("42,000")')
+        check('command bar records a payment and Undo removes it', True)
+        pg.wait_for_timeout(900); pg.screenshot(path=os.path.join(SHOTS, 'board_desktop.png'))
+        pg.goto(BASE + f'/#/w/{wid}/books/{bid}'); pg.wait_for_selector('button:has-text("Email statement now")')
+        pg.goto(BASE + f'/#/w/{wid}/insights'); pg.wait_for_selector('.fc'); pg.wait_for_timeout(900); pg.screenshot(path=os.path.join(SHOTS, 'forecast.png'), full_page=True)
+        pg.goto(BASE + f'/#/w/{wid}/books/{bid}/case'); pg.wait_for_selector('h1:has-text("v. Sharma Traders")')
+        check('case pack shows principal, MSME interest and the follow-up record', 'Interest to date' in pg.inner_text('body') and 'reference UTR998877' in pg.inner_text('body'))
+        pg.screenshot(path=os.path.join(SHOTS, 'case_pack.png'), full_page=True)
+        pg.goto(BASE + f'/#/w/{wid}/books/{bid}'); pg.wait_for_selector('button:has-text("Email statement now")')
+
         # Send the statement by email
         pg.click('button:has-text("Email statement now")'); pg.wait_for_selector('#toast:has-text("Statement sent to accounts@sharma.example")')
         m = [x for x in outbox() if x['to'] == 'accounts@sharma.example'][-1]
@@ -130,6 +175,7 @@ try:
         # Privacy: the uploaded file is not stored, only the columns we need
         raw = subprocess.check_output(['node', os.path.join(R, 'pg-test-db.js'), 'dump', DBURL])
         check('columns not needed (narration) never reach the server', NARRATION.encode() not in raw)
+        check('bank statement narration never reaches the server', b'BANKNOTE-7781' not in raw)
 
         # Upgrade in test mode so a teammate can join
         pg.goto(BASE + f'/#/w/{wid}/billing'); pg.wait_for_selector('text=Test mode')

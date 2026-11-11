@@ -3,9 +3,10 @@ const path = require('node:path');
 const express = require('express');
 const cfg = require('./config');
 const sec = require('./security');
-const { loadWorkspace, outbox } = require('./support');
+const { loadWorkspace, outbox, audit } = require('./support');
 const QRCode = require('qrcode');
 const col = require('./collections');
+const { z } = require('zod');
 
 function createApp(db) {
   const app = express();
@@ -44,7 +45,7 @@ function createApp(db) {
       const b = await col.bookByToken(db, req.params.token);
       const ws = b && await db.prepare('SELECT * FROM workspaces WHERE id = ? AND suspended_at IS NULL').get(b.workspace_id);
       if (!ws) return res.status(404).json({ error: 'This link is no longer valid. Ask the sender for a new one.', code: 'not_found' });
-      const st = col.statement(await col.openInvoices(db, b.id));
+      const st = col.statement(await col.openInvoices(db, b.id), col.today(), ws);
       const upi = st.total ? col.upiLink(ws, st.total, `${b.name.slice(0, 30)} statement`) : null;
       res.setHeader('X-Robots-Tag', 'noindex');
       res.json({ company: ws.name, customer: b.name, today: col.today(), udyam: ws.udyam || null, contact: ws.reply_to || null, ...st, upi,
@@ -52,8 +53,44 @@ function createApp(db) {
     } catch (e) { next(e); }
   });
 
+  // The customer answers from the statement link: a date they will pay, a disputed invoice, or a payment already made.
+  // Each lands in the follow-up log (and the owner's morning digest). Same-origin JSON only, like every other POST.
+  const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(d => !Number.isNaN(Date.parse(d)) && new Date(d).toISOString().startsWith(d), 'Not a real date.');
+  const reply = z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('promise'), on: day, note: z.string().trim().max(300).default('') }),
+    z.object({ kind: z.literal('dispute'), invoice: z.string().trim().min(1).max(60), note: z.string().trim().min(3, 'Tell us what is wrong.').max(500) }),
+    z.object({ kind: z.literal('paid'), utr: z.string().trim().regex(/^[A-Za-z0-9]{6,30}$/, 'A UTR or reference is 6 to 30 letters and digits.'), amount: z.number().int().positive().max(1e13), on: day }),
+  ]);
+  app.post('/api/public/statement/:token/reply', async (req, res, next) => {
+    try {
+      sec.limit('statement-reply:' + req.ip, 20, 3600e3);
+      const b = await col.bookByToken(db, req.params.token);
+      const ws = b && await db.prepare('SELECT * FROM workspaces WHERE id = ? AND suspended_at IS NULL').get(b.workspace_id);
+      if (!ws) return res.status(404).json({ error: 'This link is no longer valid. Ask the sender for a new one.', code: 'not_found' });
+      sec.limit('statement-reply-book:' + b.id, 10, 86400e3);
+      const x = auth.parse(reply, req.body), on = col.today();
+      const open = await col.openInvoices(db, b.id);
+      let text, kind = 'customer', dueOn = null;
+      if (x.kind === 'promise') {
+        if (x.on < on || x.on > col.addDays(on, 90)) throw sec.httpError(400, 'Pick a date in the next 90 days.', 'invalid');
+        if (!open.length) throw sec.httpError(400, 'Nothing is outstanding.', 'invalid');
+        await db.prepare('UPDATE books SET promise_on = ?, promise_note = ? WHERE id = ?').run(x.on, 'From the statement link' + (x.note ? `: ${x.note}` : ''), b.id);
+        kind = 'promise'; dueOn = x.on; text = `Customer promised on the statement link to pay by ${x.on}${x.note ? `: ${x.note}` : ''}`;
+      } else if (x.kind === 'dispute') {
+        if (!open.some(i => i.number === x.invoice)) throw sec.httpError(400, 'Pick one of the invoices on this statement.', 'invalid');
+        text = `Customer disputed invoice ${x.invoice}: ${x.note}`;
+      } else {
+        if (x.on > on) throw sec.httpError(400, 'The payment date is in the future.', 'invalid');
+        text = `Customer says they paid ${col.rupees(x.amount)} on ${x.on}, reference ${x.utr}. Check the bank and record it.`;
+      }
+      await db.prepare('INSERT INTO activities (book_id, user_id, kind, text, due_on, created_at) VALUES (?, NULL, ?, ?, ?, ?)').run(b.id, kind, text, dueOn, Date.now());
+      await audit(db, req, 'statement.reply', { workspaceId: ws.id, target: b.id, userId: null, meta: { kind: x.kind } });
+      res.json({ ok: true });
+    } catch (e) { next(e); }
+  });
+
   if (!cfg.isProd) app.get('/api/dev/outbox', (req, res) => res.json({ mail: outbox }));
-  if (!cfg.isProd) app.get('/api/dev/tick', async (req, res, next) => { try { res.json({ sent: await col.remindTick(db, { force: true }) }); } catch (e) { next(e); } });
+  if (!cfg.isProd) app.get('/api/dev/tick', async (req, res, next) => { try { res.json({ sent: await col.remindTick(db, { force: true }), digests: await col.digestTick(db, { force: true }) }); } catch (e) { next(e); } });
   // /livez never touches the database: point uptime pingers here so the free database can still sleep.
   app.get('/livez', (req, res) => res.json({ ok: true }));
   app.get('/healthz', async (req, res) => { try { await db.query('SELECT 1'); res.json({ ok: true, db: true }); } catch { res.status(503).json({ ok: false, db: false }); } });
