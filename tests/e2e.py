@@ -69,9 +69,15 @@ try:
         pg.goto(link('owner@rao.example', 'verify')); pg.wait_for_selector('text=Email confirmed')
         pg.click('a:has-text("Sign in")')
         pg.fill('#email', 'owner@rao.example'); pg.fill('#password', PW); pg.click('button[type=submit]')
+        pg.wait_for_selector('h1:has-text("Secure your account")')
+        check('new account is sent to two-step setup before the app', pg.is_visible('img.qr'))
+        secret = pg.inner_text('code').replace(' ', '')
+        pg.fill('#code', totp(secret)); pg.click('button[type=submit]')
+        pg.wait_for_selector('text=You are protected')
+        check('two-step sign-in enabled, recovery codes shown once', len(pg.query_selector_all('.codes span')) == 10)
+        pg.click('button:has-text("I saved them")')
         pg.wait_for_selector('h1:has-text("Receivables")')
         check('owner lands on an empty receivables list', pg.is_visible('text=Bring in your unpaid invoices'))
-        check('admin is nudged to turn on two-step sign-in', pg.is_visible('text=Turn on two-step sign-in'))
         wid = pg.url.split('/w/')[1].split('/')[0]
 
         # Import the Tally file
@@ -192,6 +198,9 @@ try:
         sp.goto(link('staff@rao.example', 'invite')); sp.wait_for_selector('text=You have been invited')
         sp.click('a:has-text("Create an account")')
         sp.fill('#name', 'Vikram'); sp.fill('#email', 'staff@rao.example'); sp.fill('#password', 'collections team 2026'); sp.click('button[type=submit]')
+        sp.wait_for_selector('h1:has-text("Secure your account")')
+        sp.fill('#code', totp(sp.inner_text('code').replace(' ', ''))); sp.click('button[type=submit]')
+        sp.wait_for_selector('text=You are protected'); sp.click('button:has-text("I saved them")')
         sp.wait_for_selector('h1:has-text("Receivables")', timeout=8000)
         check('staff sees no customers until assigned', sp.is_visible('text=No customers assigned to you yet'))
         check('staff has no billing or activity menu', not sp.is_visible('a:has-text("Billing")') and not sp.is_visible('a:has-text("Activity")'))
@@ -210,14 +219,7 @@ try:
         txt = pg.inner_text('table')
         check('activity log records imports, payments and emails', all(t in txt for t in ['4 new, 0 updated', 'Recorded a payment', 'Emailed a statement', 'Logged a payment promise']))
 
-        # Two-step sign-in via the UI
-        pg.goto(BASE + '/#/account'); pg.click('button:has-text("Set up two-step sign-in")')
-        pg.wait_for_selector('img.qr')
-        secret = pg.inner_text('code').replace(' ', '')
-        pg.fill('#mfa-code', totp(secret)); pg.click('button:has-text("Turn on")')
-        pg.wait_for_selector('text=Save your recovery codes')
-        check('two-step sign-in enabled, recovery codes shown once', len(pg.query_selector_all('.codes span')) == 10)
-        pg.click('button:has-text("I saved them")')
+        # Sign out and back in: the code is now required
         pg.click('.dk.me'); pg.click('.sheet button:has-text("Sign out")'); pg.wait_for_selector('h1:has-text("Sign in")')
         pg.fill('#email', 'owner@rao.example'); pg.fill('#password', PW); pg.click('button[type=submit]')
         pg.wait_for_selector('h1:has-text("Two-step sign-in")')

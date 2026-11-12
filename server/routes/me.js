@@ -19,7 +19,7 @@ module.exports = function meRoutes(db, auth) {
       .map(w => ({ id: w.id, name: w.name, kind: w.kind, role: w.role, plan: effectivePlan(w).id }));
     res.json({
       appName: cfg.APP_NAME, csrf: req.session.csrf, contactEmail: cfg.CONTACT_EMAIL, trialDays: cfg.TRIAL_DAYS,
-      user: { id: u.id, name: u.name, email: u.email, mfa: !!u.mfa_enabled_at, verified: !!u.email_verified_at, operator: cfg.OPERATOR_EMAILS.includes(u.email.toLowerCase()) },
+      user: { id: u.id, name: u.name, email: u.email, mfa: !!u.mfa_enabled_at, mfaEnrol: !!(u.mfa_enrol_due && !u.mfa_enabled_at), verified: !!u.email_verified_at, operator: cfg.OPERATOR_EMAILS.includes(u.email.toLowerCase()) },
       workspaces,
       recoveryCodesLeft: u.mfa_enabled_at ? (await db.prepare('SELECT COUNT(*) n FROM recovery_codes WHERE user_id = ? AND used_at IS NULL').get(u.id)).n : null,
     });
@@ -51,8 +51,9 @@ module.exports = function meRoutes(db, auth) {
   /* ---------- MFA ---------- */
   r.post('/me/mfa/setup', requireAuth, async (req, res) => {
     if (req.user.mfa_enabled_at) throw httpError(400, 'Two-step sign-in is already on.', 'mfa_on');
-    const secret = C.newTotpSecret();
-    await db.prepare('UPDATE users SET mfa_pending_enc = ? WHERE id = ?').run(C.encrypt(secret), req.user.id);
+    // A refresh must not invalidate the QR code the person already scanned.
+    const secret = req.user.mfa_pending_enc ? C.decrypt(req.user.mfa_pending_enc) : C.newTotpSecret();
+    if (!req.user.mfa_pending_enc) await db.prepare('UPDATE users SET mfa_pending_enc = ? WHERE id = ?').run(C.encrypt(secret), req.user.id);
     const label = encodeURIComponent(`${cfg.APP_NAME}:${req.user.email}`);
     const url = `otpauth://totp/${label}?secret=${secret}&issuer=${encodeURIComponent(cfg.APP_NAME)}&algorithm=SHA1&digits=6&period=30`;
     const svg = await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' });
@@ -69,7 +70,7 @@ module.exports = function meRoutes(db, auth) {
     if (counter < 0) throw httpError(400, 'That code does not match. Check your phone’s clock and try the newest code.', 'bad_code');
     const codes = C.newRecoveryCodes();
     await db.tx(async db => {
-      await db.prepare('UPDATE users SET mfa_secret_enc = ?, mfa_pending_enc = NULL, mfa_enabled_at = ?, totp_last_counter = ? WHERE id = ?').run(C.encrypt(secret), Date.now(), counter, u.id);
+      await db.prepare('UPDATE users SET mfa_secret_enc = ?, mfa_pending_enc = NULL, mfa_enabled_at = ?, totp_last_counter = ?, mfa_enrol_due = false WHERE id = ?').run(C.encrypt(secret), Date.now(), counter, u.id);
       await db.prepare('DELETE FROM recovery_codes WHERE user_id = ?').run(u.id);
       const ins = db.prepare('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)');
       for (const c of codes) await ins.run(u.id, C.sha256(c));

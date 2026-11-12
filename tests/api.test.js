@@ -50,6 +50,8 @@ class Client {
 const outbox = async () => (await (await fetch(BASE + '/api/dev/outbox')).json()).mail;
 const lastLink = async (to, kind) => { const m = (await outbox()).filter(x => x.to === to && x.text.includes('/#/' + kind + '/')).pop(); return m && m.text.match(new RegExp(`#/${kind}/([A-Za-z0-9_-]+)`))[1]; };
 const PW = 'correct-horse-battery-9';
+// Fixture accounts skip the forced two-step setup, so the rest of the suite can sign in with a password alone.
+const skipEnrol = async email => { const { Pool } = require('pg'); const p = new Pool({ connectionString: dbUrl }); await p.query('UPDATE users SET mfa_enrol_due = false WHERE email = $1', [email]); await p.end(); };
 async function account(email, { name = 'Test User' } = {}) {
   const c = new Client();
   const s = await c.post('/api/auth/signup', { name, email, password: PW, workspaceName: name + ' Co' });
@@ -58,6 +60,7 @@ async function account(email, { name = 'Test User' } = {}) {
   assert.equal((await c.post('/api/auth/verify', { token })).status, 200);
   const l = await c.post('/api/auth/login', { email, password: PW });
   assert.equal(l.status, 200, JSON.stringify(l.data));
+  await skipEnrol(email);
   const me = await c.get('/api/me');
   c.user = me.data.user; c.ws = me.data.workspaces[0].id;
   return c;
@@ -412,7 +415,7 @@ test('roles: invites, member sees only assigned customers, viewer is read-only, 
     const token = await lastLink(mail, 'invite');
     const c = new Client();
     const s = await c.post('/api/auth/signup', { name: mail.split('@')[0], email: mail, password: PW, inviteToken: token });
-    assert.equal(s.data.signedIn, true); c.ws = owner.ws; c.user = (await c.get('/api/me')).data.user; return c;
+    assert.equal(s.data.signedIn, true); await skipEnrol(mail); c.ws = owner.ws; c.user = (await c.get('/api/me')).data.user; return c;
   };
   const staff = await join('staff@example.com'), viewer = await join('view@example.com'), admin = await join('adm@example.com');
   const reuse = await new Client().post('/api/auth/signup', { name: 'x', email: 'other@example.com', password: PW, inviteToken: await lastLink('staff@example.com', 'invite') });
@@ -486,6 +489,7 @@ test('owners can require two-step sign-in for the whole workspace', async () => 
   assert.equal((await owner.post(`/api/w/${owner.ws}/invites`, { email: 'strict-admin@example.com', role: 'admin' })).status, 200);
   const admin = new Client();
   assert.equal((await admin.post('/api/auth/signup', { name: 'Ad', email: 'strict-admin@example.com', password: PW, inviteToken: await lastLink('strict-admin@example.com', 'invite') })).data.signedIn, true);
+  await skipEnrol('strict-admin@example.com');
   assert.equal((await admin.patch(`/api/w/${owner.ws}`, { requireMfa: true })).status, 403, 'admins cannot change it');
   assert.equal((await owner.patch(`/api/w/${owner.ws}`, { requireMfa: true })).status, 200);
   assert.equal((await owner.get(`/api/w/${owner.ws}`)).data.workspace.requireMfa, true);
@@ -693,4 +697,20 @@ test('goals, inbox, calendar and risk: computed per workspace; other companies g
   for (const u of ['/pulse', '/inbox', `/calendar?month=${month}`]) assert.equal((await other.get(`/api/w/${c.ws}${u}`)).status, 404, u);
   const op = (await other.get(`/api/w/${other.ws}/pulse`)).data;
   assert.deepEqual([op.collected, op.stats.customers, (await other.get(`/api/w/${other.ws}/calendar?month=${month}`)).data.events], [0, 0, []]);
+});
+
+test('new accounts must turn on two-step sign-in before using the app', async () => {
+  const c = new Client(), email = 'enrol@example.com';
+  await c.post('/api/auth/signup', { name: 'En', email, password: PW });
+  await c.post('/api/auth/verify', { token: await lastLink(email, 'verify') });
+  await c.post('/api/auth/login', { email, password: PW });
+  const me = (await c.get('/api/me')).data;
+  assert.equal(me.user.mfaEnrol, true);
+  const r = await c.get(`/api/w/${me.workspaces[0].id}/pulse`);
+  assert.deepEqual([r.status, r.data.code], [403, 'mfa_enrol']);
+  assert.equal((await c.get('/api/me/sessions')).data.code, 'mfa_enrol');
+  const { secret } = (await c.post('/api/me/mfa/setup')).data;
+  assert.equal((await c.post('/api/me/mfa/enable', { code: totp(secret) })).status, 200);
+  assert.equal((await c.get('/api/me')).data.user.mfaEnrol, false);
+  assert.equal((await c.get(`/api/w/${me.workspaces[0].id}/pulse`)).status, 200);
 });

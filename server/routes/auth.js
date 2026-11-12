@@ -46,7 +46,7 @@ module.exports = function authRoutes(db) {
     const userId = C.newId();
     const hash = await C.hashPassword(b.password);
     await db.tx(async db => {
-      await db.prepare('INSERT INTO users (id, email, name, password_hash, email_verified_at, password_changed_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      await db.prepare('INSERT INTO users (id, email, name, password_hash, email_verified_at, password_changed_at, created_at, mfa_enrol_due) VALUES (?, ?, ?, ?, ?, ?, ?, true)')
         .run(userId, b.email, b.name, hash, invite ? now : null, now, now);
       if (invite) {
         await db.prepare('INSERT INTO memberships (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)').run(invite.workspace_id, userId, invite.role, now);

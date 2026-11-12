@@ -195,6 +195,10 @@ ALTER TABLE activities ADD COLUMN due_on TEXT;
 ALTER TABLE workspaces ADD COLUMN collection_goal BIGINT CHECK (collection_goal > 0);
 ALTER TABLE activities ADD COLUMN handled_at BIGINT;
 ` },
+  // New accounts must turn on two-step sign-in right after their email is confirmed. Existing users are not affected.
+  { id: 7, name: 'mfa enrol due', sql: `
+ALTER TABLE users ADD COLUMN mfa_enrol_due BOOLEAN NOT NULL DEFAULT false;
+` },
 ];
 
 // SQL is written with ? placeholders; Postgres wants $1, $2, ... (no query here contains a literal ?).

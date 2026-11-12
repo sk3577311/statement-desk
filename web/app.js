@@ -273,6 +273,8 @@ async function routeInner() {
   const TITLES = { login: 'Log in', signup: 'Sign up', forgot: 'Forgot password', reset: 'New password', verify: 'Confirm email', invite: 'Invitation', mfa: 'Two-step sign-in' };
   if (pub[p0]) { document.title = TITLES[p0] ? `${TITLES[p0]} · ${G.appName}` : G.appName; return pub[p0](p0 in DOCS ? p0 : p1); }
   if (!me.user) { if (hash === '/') return root.replaceChildren(pageHome()); sessionStorage.setItem('after', hash); return go(me.mfaPending ? '/mfa' : '/login'); }
+  if (p0 === 'secure') return me.user.mfaEnrol ? pageSecure() : go('/');
+  if (me.user.mfaEnrol) return go('/secure');
   const pendingInvite = sessionStorage.getItem('invite');
   if (pendingInvite) { sessionStorage.removeItem('invite'); return go('/invite/' + pendingInvite); }
   if (p0 === 'account') return shell(null, 'account', await pageAccount());
@@ -304,7 +306,7 @@ async function routeInner() {
   shell(null, '', pageNoWorkspace());
 }
 window.addEventListener('hashchange', route);
-function afterLogin() { const a = sessionStorage.getItem('after'); sessionStorage.removeItem('after'); G.wsCache.clear(); go(a && !/^\/?(login|signup|mfa)/.test(a) ? a : '/'); }
+function afterLogin() { const a = sessionStorage.getItem('after'); sessionStorage.removeItem('after'); G.wsCache.clear(); go(a && !/^\/?(login|signup|mfa|secure)/.test(a) ? a : '/'); }
 
 /* ================================================================ shell */
 function brand(small) { return h('div', { class: 'brand' }, h('span', { class: 'brand-mark', 'aria-hidden': 'true' }, '₹'), small ? null : G.appName); }
@@ -429,6 +431,26 @@ function pageLogin() {
     h('div', { class: 'auth-foot' }, h('a', { href: '#/signup' }, 'Create an account'), h('a', { href: '#/forgot' }, 'Forgot password?')));
   authFrame(form); email.focus();
 }
+// Last step of sign-up: new accounts must turn on two-step sign-in before they can use the app.
+async function pageSecure() {
+  const s = await api('POST', '/api/me/mfa/setup', {});
+  const code = input('code', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 6, required: true });
+  const err = errBox(), btn = h('button', { class: 'btn primary block', type: 'submit' }, 'Turn on and continue');
+  authFrame(h('form', { class: 'form', onsubmit: busy(btn, async () => {
+    try {
+      const r = await api('POST', '/api/me/mfa/enable', { code: code.value });
+      G.me.user.mfa = true; G.me.user.mfaEnrol = false;
+      authFrame(h('h1', null, 'You are protected'), h('p', { class: 'muted small' }, 'Each recovery code signs you in once if you lose your phone. They are shown only now. Store them in a password manager.'),
+        h('div', { class: 'codes' }, r.recoveryCodes.map(c => h('span', null, c))),
+        h('button', { class: 'btn', type: 'button', onclick: () => download('recovery-codes.txt', r.recoveryCodes.join('\n')) }, 'Download'),
+        h('button', { class: 'btn primary block', type: 'button', onclick: () => { G.me = null; afterLogin(); } }, 'I saved them, open my desk'));
+    } catch (e) { showErr(err, e); }
+  }) }, h('h1', null, 'Secure your account'), h('p', { class: 'muted small' }, 'One last step. Scan this with an authenticator app (Google Authenticator, Microsoft Authenticator, 1Password, Authy), then type the 6-digit code it shows.'), err,
+    h('img', { class: 'qr', alt: 'QR code for your authenticator app', src: 'data:image/svg+xml;base64,' + btoa(unescape(encodeURIComponent(s.qrSvg))) }),
+    h('div', { class: 'small' }, 'Key: ', h('code', { class: 'num' }, s.secret.replace(/(.{4})/g, '$1 ').trim())),
+    field('6-digit code', code), btn, h('div', { class: 'auth-foot' }, h('a', { href: '#/login', onclick: async e => { e.preventDefault(); await api('POST', '/api/auth/logout', {}); G.me = null; go('/login'); } }, 'Sign out'))));
+  code.focus();
+}
 function pageMfa() {
   if (G.me?.user) return afterLogin();
   if (!G.me?.mfaPending) return go('/login');
@@ -486,7 +508,7 @@ function pageReset(token) {
 }
 async function pageVerify(token) {
   authFrame(h('h1', null, 'Confirming your email…'));
-  try { await api('POST', '/api/auth/verify', { token }); authFrame(h('h1', null, 'Email confirmed'), h('p', null, 'Your account is ready.'), h('a', { class: 'btn primary', href: '#/login' }, 'Sign in')); }
+  try { await api('POST', '/api/auth/verify', { token }); authFrame(h('h1', null, 'Email confirmed'), h('p', null, 'Sign in to finish: the last step is turning on two-step sign-in.'), h('a', { class: 'btn primary', href: '#/login' }, 'Sign in')); }
   catch (e) { authFrame(h('h1', null, 'This link did not work'), h('p', { class: 'muted' }, e.message), h('a', { class: 'btn', href: '#/login' }, 'Go to sign in')); }
 }
 async function pageInvite(token) {
@@ -516,6 +538,20 @@ function nextStep(b, today) {
   if (b.remindersPaused) return h('span', { class: 'tiny faint' }, 'Reminders paused');
   return h('span', { class: 'tiny faint' }, b.lastRemindedOn ? 'Reminded ' + dayLabel(b.lastRemindedOn) : 'Not reminded yet');
 }
+// Money map layout: x = days late, radius = sqrt(owed); bubbles only slide up/down to stop overlapping.
+function bubbles(books, W, H) {
+  const out = books.filter(b => b.outstanding > 0).sort((a, b) => b.outstanding - a.outstanding).slice(0, 40).map((b, i, l) => {
+    const r = 16 + 40 * Math.sqrt(b.outstanding / l[0].outstanding);
+    return { b, r, x: r + Math.min(b.daysLate || 0, 120) / 120 * (W - 2 * r), y: H / 2 + (i % 2 ? 1 : -1) * (i * 7 % (H / 3)) };
+  });
+  for (let k = 0; k < 60; k++) for (const a of out) for (const c of out) if (a !== c) {
+    const dx = a.x - c.x, dy = a.y - c.y, m = a.r + c.r + 4, need = Math.sqrt(Math.max(0, m * m - dx * dx)) - Math.abs(dy);
+    if (need > 0) a.y = Math.min(H - a.r, Math.max(a.r, a.y + (dy >= 0 ? 1 : -1) * need / 2));
+  }
+  return out;
+}
+const ageIdx = d => !d || d <= 0 ? 0 : d <= 30 ? 1 : d <= 60 ? 2 : d <= 90 ? 3 : 4;
+
 async function pageBoard(info) {
   const wid = info.workspace.id, n = nouns();
   let data = await api('GET', `/api/w/${wid}/books`);
@@ -553,10 +589,19 @@ async function pageBoard(info) {
       h('div', { class: 'age-bar', role: 'img', 'aria-label': AGE.map(([k, l]) => `${l}: ${rs(data.ageing[k])}`).join(', ') }, AGE.map(([k], i) => h('span', { class: 'age-' + i, style: `flex-grow:${data.ageing[k]}` }))),
       h('div', { class: 'age-legend' }, AGE.map(([k, l], i) => h('div', null, h('span', { class: 'small muted' }, h('i', { class: 'age-' + i }), l), h('b', { class: 'num' }, rs(data.ageing[k])))))) : '');
   };
+  const mapBox = h('div');
+  const drawMap = () => {
+    const W = 1000, H = 300, ps = bubbles(data.books, W, H);
+    mapBox.replaceChildren(ps.length ? h('section', { class: 'panel stack', 'aria-label': 'Money map' },
+      h('div', { class: 'spread' }, h('h2', null, 'Money map'), h('span', { class: 'small muted' }, 'Bigger bubble, more owed. Further right, later.')),
+      h('div', { class: 'mm-w' }, h('div', { class: 'mm-in' },
+        h('div', { class: 'mm' }, ps.map(({ b, x, y, r }, i) => h('a', { class: 'mm-b age-' + ageIdx(b.daysLate), href: `#/w/${wid}/books/${b.id}`, title: `${b.name} · ${rs(b.outstanding)}${b.daysLate ? ` · ${b.daysLate} days late` : ''}`, style: `left:${x / W * 100}%; top:${y / H * 100}%; width:${r * 2 / W * 100}%; --d:${i * 30}ms` }, r >= 26 ? b.name.split(/\s+/)[0] : null))),
+        h('div', { class: 'mm-ax' }, ['Not due', '30 days', '60 days', '90 days', '120+'].map(t => h('span', null, t)))))) : '');
+  };
   const todayNote = h('div');
   const drawToday = () => (todayNote.hidden = !data.queue.length, todayNote).replaceChildren(data.queue.length ? h('a', { class: 'banner go', href: `#/w/${wid}/today` }, h('span', { class: 'pill' }, 'Today'), `${data.queue.length} ${data.queue.length === 1 ? n.one : n.many} to follow up, most urgent first.`, h('b', null, 'Start →')) : '');
-  G.refresh = async () => { data = await api('GET', `/api/w/${wid}/books`); G.books = { wid, list: data.books }; drawTiles(); drawAgeing(); drawToday(); render(); };
-  drawTiles(); drawAgeing(); drawToday(); render();
+  G.refresh = async () => { data = await api('GET', `/api/w/${wid}/books`); G.books = { wid, list: data.books }; drawTiles(); drawAgeing(); drawMap(); drawToday(); render(); };
+  drawTiles(); drawAgeing(); drawMap(); drawToday(); render();
   const usageNote = `${info.usage.books} of ${info.plan.books} ${n.many} on ${info.plan.name}`;
   const hold = data.books.filter(FILTERS.hold).length;
   return h('div', { class: 'stack' },
@@ -569,6 +614,7 @@ async function pageBoard(info) {
     data.books.length && !info.workspace.remindersOn && info.permissions['workspace.update'] ? h('div', { class: 'banner' }, h('span', { class: 'pill' }, 'Tip'), 'Automatic reminders are off. Turn them on and customers get their statement before and after each due date.', h('a', { href: `#/w/${wid}/settings` }, 'Turn on')) : null,
     todayNote,
     h('div', null, statBar, ageBox),
+    mapBox,
     h('div', { class: 'row' }, h('input', { class: 'input', type: 'search', placeholder: `Search ${n.many} or staff`, 'aria-label': 'Search', style: 'max-width:340px', oninput: e => { search = e.target.value.trim().toLowerCase(); render(); } }),
       h('button', { class: 'btn sm ghost', onclick: () => { filter = filter === 'noemail' ? 'all' : 'noemail'; render(); } }, 'Missing email'),
       hold ? h('button', { class: 'btn sm ghost', onclick: () => { filter = filter === 'hold' ? 'all' : 'hold'; render(); } }, `Hold supply (${hold})`) : null),
@@ -1645,7 +1691,7 @@ function pageHome() {
           h('h1', { 'aria-label': 'Get paid on time, without the chasing.' }, h('span', { 'aria-hidden': 'true' }, words('Get paid on time,', 0), h('span', { class: 'lp-h1b' }, words('without the chasing.', 4)))),
           h('p', { class: 'lp-sub' }, 'Import unpaid invoices from Tally or Excel. Customers get a statement with a UPI pay button, reminders go out on their own, and your team gets one ranked list of who to call.'),
           h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free', h('span', { class: 'lp-arr', 'aria-hidden': 'true' }, '→')), jump('how', 'See how it works', 'lp-btn line lg')),
-          h('p', { class: 'lp-fine' }, trial ? `Pro free for your first ${trial}. No card needed.` : 'Free plan available. No card needed.')))),
+          h('p', { class: 'lp-fine' }, trial ? `Pro free for your first ${trial}. No card needed.` : 'Free plan available. No card needed.'), h('p', { class: 'lp-hint' }, 'Psst: the cards are draggable.')))),
       h('section', { class: 'lp-trust' }, h('div', { class: 'lp-trust-in' }, [0, 1].map(k => h('div', { class: 'lp-mq', 'aria-hidden': k ? 'true' : null },
         ['Imports from Tally and Excel', 'UPI pay link and QR', 'Automatic email reminders', 'Bank statement matching', 'Customers reply on the link', 'GST 180-day alerts', 'MSME interest worked out', 'Two-step sign-in and audit trail'].map(t => h('span', null, tick.cloneNode(true), t)))))),
       h('section', { class: 'lp-sec lp-demo' }, h('div', { class: 'lp-wrap' },
@@ -1688,19 +1734,27 @@ function pageHome() {
           feat('M8 3v4 M16 3v4 M3 9h18 M4 5h16v16H4z M9 15l2 2 4-4', 'Promises that stick', 'Log calls and payment promises. Reminders wait until the promised date, and a missed promise shows up in red.'),
           feat('M12 3l8 3v6c0 4.5-3.2 8-8 9-4.8-1-8-4.5-8-9V6z', 'MSME protection, stated plainly', 'Add your Udyam number and every reminder notes the 45-day rule, and that buyers cannot claim the expense under section 43B(h) until they pay.'),
           feat('M16 20v-1a4 4 0 00-4-4H7a4 4 0 00-4 4v1 M9.5 11a3.5 3.5 0 100-7 3.5 3.5 0 000 7 M21 20v-1a4 4 0 00-3-3.9 M16 4.1a3.5 3.5 0 010 6.8', 'Teams, roles and audit', 'Assign customers to staff, who see only their own list. Two-step sign-in and a full log of who did what.')))),
-      h('section', { class: 'lp-sec alt', id: 'how' }, h('div', { class: 'lp-wrap' },
-        h('p', { class: 'lp-eyebrow' }, 'How it works'), h('h2', null, 'From unpaid to paid in three steps'),
-        h('ol', { class: 'lp-steps' },
-          step('1', 'Import your unpaid invoices', 'From Tally, Excel, or one by one. It takes a minute.'),
-          step('2', 'Turn on reminders', 'Add your UPI ID and reply-to email. Customers get their statement on the right days, in your company’s name.'),
-          step('3', 'Follow up what is left', 'The list puts the latest payers first. Log calls and promises, record payments, and watch the ageing shrink.')))),
-      h('section', { class: 'lp-sec' }, h('div', { class: 'lp-wrap lp-split' },
-        h('div', null, h('p', { class: 'lp-eyebrow' }, 'Why it works'), h('h2', null, 'Make paying the easy option'),
-          h('p', { class: 'lp-lead' }, 'Most late payers are not refusing. They lost the invoice, forgot the date, or need the exact amount. A statement with a pay button, sent on schedule, removes every excuse.')),
-        h('div', { class: 'lp-two' },
-          h('div', { class: 'lp-box' }, h('h3', null, 'Your customer gets'), h('ul', null, ['Their open invoices and total', 'A UPI button and QR code', 'Reminders before and after due dates', 'Your name and your reply-to email'].map(t => h('li', null, t)))),
-          h('div', { class: 'lp-box' }, h('h3', null, 'Your team gets'), h('ul', null, ['Ageing: not due, 30, 60, 90+ days', 'Who promised what, and when', 'Money collected this month', 'One list per staff member'].map(t => h('li', null, t))))),
-        h('a', { class: 'lp-more', href: '#/security' }, 'How we protect your data →'))),
+      h('section', { class: 'lp-sec lp-story', id: 'how' }, h('div', { class: 'lp-wrap' },
+        h('p', { class: 'lp-eyebrow' }, 'How it works'), h('h2', null, 'From unpaid to paid, in one scroll'),
+        h('div', { class: 'st', 'data-step': '1' },
+          h('div', { class: 'st-stage', 'aria-hidden': 'true' },
+            h('div', { class: 'st-s s1' }, h('span', { class: 'st-file' }, lpIco('M4 4h16v16H4z M4 9h16 M9 9v11'), 'Bills-Receivable.xlsx'), ['Nova Retail LLP|₹86,500', 'Sharma Traders|₹1,18,000', 'Kapoor & Sons|₹24,000', 'Acme Traders|₹31,800'].map(r => { const [a, b] = r.split('|'); return h('div', { class: 'st-row' }, h('span', null, a), h('b', null, b)); })),
+            h('div', { class: 'st-s s2' }, h('small', null, 'Statement for Sharma Traders'), h('strong', null, '₹1,18,000'), h('span', { class: 'st-sub' }, '2 open invoices · 12 days late'), h('span', { class: 'st-pay' }, 'Pay with UPI', h('i', null, '→')), h('span', { class: 'st-qr' }, Array.from({ length: 49 }, (_, i) => h('i', { class: [0, 2, 3, 6, 8, 12, 14, 18, 20, 24, 27, 30, 31, 35, 38, 40, 44, 46, 48].includes(i) ? 'on' : '' })))),
+            h('div', { class: 'st-s s3' }, h('div', { class: 'st-mail' }, h('small', null, 'Today · 9:00 am'), h('b', null, 'A gentle reminder from Rao Traders'), h('p', null, 'Hi Sharma Traders, your statement is attached with a pay link.')), h('div', { class: 'st-mail me' }, h('small', null, 'Sharma Traders'), h('b', null, 'Paying Friday 🙌'), h('p', null, 'Promise logged. Reminders now wait.'))),
+            h('div', { class: 'st-s s4' }, h('span', { class: 'st-paid' }, lpIco('M5 12.5l4.5 4.5L19 7.5')), h('small', null, 'Paid via UPI'), h('strong', null, '₹1,18,000'), h('span', { class: 'st-sub' }, 'Ageing shrinks. Streak: 13 days'))),
+          h('ol', { class: 'st-steps' }, [
+            ['Drop in your unpaid invoices', 'Export Bills Receivable from Tally or use any Excel sheet. It is read in your browser and only the collections fields are sent.'],
+            ['Customers get a statement they can pay', 'A private link with their open invoices, a UPI button and a QR code. No account needed.'],
+            ['Reminders go out, replies come back', 'Polite emails on the right days. Customers reply with a promise or a question and it lands in your inbox.'],
+            ['Money lands, the ring fills', 'Record the payment or match it from your bank file. Goals, streaks and the ageing update right away.']
+          ].map(([t, d], i) => h('li', { 'data-i': i + 1 }, h('span', null, '0' + (i + 1)), h('h3', null, t), h('p', null, d))))))),
+      h('section', { class: 'lp-sec lp-play' }, h('div', { class: 'lp-wrap' },
+        h('p', { class: 'lp-eyebrow' }, 'Play with it'), h('h2', null, 'What is late money costing you?'),
+        h('p', { class: 'lp-lead' }, 'Drag the sliders. Registered micro and small suppliers can charge interest after 45 days. Statement Desk works it out for every customer.'),
+        h('div', { class: 'pl' },
+          h('label', null, h('span', null, 'Stuck with customers', h('b', { class: 'pl-av' }, '₹10 lakh')), h('input', { type: 'range', min: 1, max: 100, value: 10, 'aria-label': 'Amount stuck in lakh rupees' })),
+          h('label', null, h('span', null, 'Average days late', h('b', { class: 'pl-dv' }, '75 days')), h('input', { type: 'range', min: 46, max: 180, value: 75, 'aria-label': 'Average days late' })),
+          h('div', { class: 'pl-o' }, h('small', null, 'Interest you could claim'), h('strong', { class: 'pl-out' }, '₹0'), h('span', null, 'Estimate at 3× the RBI bank rate, compounded monthly.'))))),
       h('section', { class: 'lp-sec alt', id: 'pricing' }, h('div', { class: 'lp-wrap' },
         h('p', { class: 'lp-eyebrow' }, 'Pricing'), h('h2', null, 'Simple plans that grow with your customers'),
         h('p', { class: 'lp-lead' }, trial ? `Every new workspace gets Pro free for the first ${trial}, so you can try it on real customers. Keep it, or stay on Free.` : 'Start free. Upgrade when you add customers or teammates.'),
@@ -1724,7 +1778,7 @@ function pageHome() {
     lpFoot(),
     // Phones: the sign-up button follows you down the page once the hero's buttons scroll away.
     h('div', { class: 'lp-sticky' }, signedIn ? h('a', { class: 'lp-btn solid lg', href: '#/w' }, 'Open app') : h('a', { class: 'lp-btn solid lg', href: '#/signup' }, trial ? `Start free · Pro for ${trial}` : 'Start free')));
-  lpInit(page);
+  lpInit(page); lpPlay(page);
   return page;
 }
 
@@ -1812,6 +1866,29 @@ function pageDoc(kind) {
 }
 
 // Landing page motion + theme. Transform/opacity only; one IntersectionObserver; honours reduced motion.
+// The landing's playful bits: draggable hero cards, the scroll story, the interest calculator.
+function lpPlay(page) {
+  if (matchMedia('(hover: hover)').matches) page.querySelectorAll('.lp-float .fl').forEach(el => {
+    let x0 = 0, y0 = 0, ox = 0, oy = 0, on = false;
+    el.addEventListener('pointerdown', e => { on = true; x0 = e.clientX - ox; y0 = e.clientY - oy; el.setPointerCapture(e.pointerId); el.classList.add('drag'); });
+    el.addEventListener('pointermove', e => { if (!on) return; ox = e.clientX - x0; oy = e.clientY - y0; el.style.setProperty('--dx', ox + 'px'); el.style.setProperty('--dy', oy + 'px'); });
+    const end = () => { on = false; el.classList.remove('drag'); };
+    el.addEventListener('pointerup', end); el.addEventListener('pointercancel', end);
+  });
+  const st = page.querySelector('.st');
+  if (st) { const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) st.dataset.step = e.target.dataset.i; }), { rootMargin: '-45% 0px -45% 0px' }); st.querySelectorAll('.st-steps li').forEach(li => io.observe(li)); }
+  const pl = page.querySelector('.pl');
+  if (pl) {
+    const [a, d] = pl.querySelectorAll('input'), out = pl.querySelector('.pl-out');
+    const upd = () => {
+      const months = (+d.value - 45) / 30, r = 3 * 5.5 / 1200; // 3x the RBI bank rate, compounded monthly (same as the statements)
+      out.textContent = '₹' + Math.round(+a.value * 1e5 * (Math.pow(1 + r, months) - 1)).toLocaleString('en-IN');
+      pl.querySelector('.pl-av').textContent = '₹' + a.value + ' lakh'; pl.querySelector('.pl-dv').textContent = d.value + ' days';
+      for (const i of [a, d]) i.style.setProperty('--p', ((i.value - i.min) / (i.max - i.min) * 100) + '%');
+    };
+    pl.addEventListener('input', upd); upd();
+  }
+}
 function lpInit(page) {
   const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
   // One theme for landing, sign-in and the app: the same 'theme' key and the same OS default.

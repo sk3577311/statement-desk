@@ -113,7 +113,13 @@ function sessionLoader(db) {
     next();
   };
 }
-const requireAuth = (req, res, next) => (req.user && req.session.mfa_passed ? next() : next(httpError(401, 'Sign in to continue.', 'unauthenticated')));
+// New accounts must finish two-step setup first: until then only the setup routes work.
+const ENROL_OK = new Set(['/api/me', '/api/me/mfa/setup', '/api/me/mfa/enable', '/api/auth/logout']);
+const requireAuth = (req, res, next) => {
+  if (!(req.user && req.session.mfa_passed)) return next(httpError(401, 'Sign in to continue.', 'unauthenticated'));
+  if (req.user.mfa_enrol_due && !req.user.mfa_enabled_at && !ENROL_OK.has(req.originalUrl.split('?')[0])) return next(httpError(403, 'Set up two-step sign-in to continue.', 'mfa_enrol'));
+  next();
+};
 const requirePending = (req, res, next) => (req.user && !req.session.mfa_passed ? next() : next(httpError(401, 'Sign in again.', 'unauthenticated')));
 
 /* ---------- CSRF + origin ---------- */
