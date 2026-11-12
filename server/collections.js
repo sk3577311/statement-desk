@@ -145,6 +145,24 @@ async function board(db, books, on = today()) {
   return { rows, queue, ageing, totals: { outstanding: sum('outstanding'), overdue: sum('overdue'), collected, customers: rows.length, late: rows.filter(([, a]) => a.overdue).length } };
 }
 
+// Risk score 0–100 for one customer who owes money, and what to do next. The weights are judgment, not a fitted model:
+// how late they are now (up to 40), how late they usually pay (up to 25; 8 when there is no history), broken promises
+// (up to 20), stop-supply (15), a promise missed right now (10). 60+ is high, 30+ is watch.
+function risk(b, a, x, on = today()) {
+  if (!a.outstanding) return null;
+  const broken = !!b.promise_on && b.promise_on < on, kept = x.promises ? x.kept / x.promises : null;
+  const score = Math.min(100, Math.round(Math.min(40, a.daysLate * 0.5) + (x.avgLate == null ? 8 : Math.min(25, x.avgLate * 0.6)) + (kept == null ? 0 : (1 - kept) * 20) + (a.stop ? 15 : 0) + (broken ? 10 : 0)));
+  const n = [];
+  if (broken) n.push(`Promised ${fmtDay(b.promise_on)} and missed it. Call today and ask for a part payment.`);
+  if (a.stop) n.push(a.stop === 'limit' ? 'Over the credit limit: hold the next dispatch until a payment lands.' : `${a.daysLate} days late: hold supply until they pay.`);
+  if (a.gstBy) n.push(`Their GST input credit lapses on ${fmtDay(a.gstBy)}. Say so on the call: paying saves them tax too.`);
+  if (kept != null && x.promises >= 2 && kept < 0.5) n.push(`Kept ${x.kept} of ${x.promises} promises. Ask for a post-dated cheque or a UPI payment on the call, not another date.`);
+  if (x.avgLate > 7 && a.nextDue) n.push(`Usually pays ${x.avgLate} days late. Send the statement before ${fmtDay(a.nextDue)}, not after.`);
+  if (!b.contact_email) n.push('No email on file, so automatic reminders skip them. Add one.');
+  if (!n.length && x.avgLate === 0 && x.payments >= 2) n.push('Pays on time. A safe customer to offer more credit.');
+  return { score, band: score >= 60 ? 'high' : score >= 30 ? 'watch' : 'low', nudges: n };
+}
+
 // Morning digest for owners: once a day from 9 am India time, for workspaces with money outstanding.
 async function digestTick(db, { now = Date.now(), force = false } = {}) {
   const hour = new Date(now + 5.5 * 3600e3).getUTCHours();
@@ -172,4 +190,4 @@ async function digestTick(db, { now = Date.now(), force = false } = {}) {
   return sent;
 }
 
-module.exports = { today, daysLate, addDays, fmtDay, rupees, board, digestTick, STOP_DAYS, linkUrl, linkToken, bookByToken, openInvoices, statement, upiLink, reminderText, sendReminder, parseDays, remindTick };
+module.exports = { today, daysLate, addDays, fmtDay, rupees, board, risk, digestTick, STOP_DAYS, linkUrl, linkToken, bookByToken, openInvoices, statement, upiLink, reminderText, sendReminder, parseDays, remindTick };

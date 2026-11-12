@@ -80,6 +80,15 @@ test('security headers are set', async () => {
   assert.equal(r.headers.get('x-powered-by'), null);
 });
 
+test('crawlers: robots.txt, sitemap and a real 404 page; unknown API paths stay JSON', async () => {
+  assert.match(await (await fetch(BASE + '/robots.txt')).text(), /Disallow: \/api\/[\s\S]*Sitemap: http.*\/sitemap\.xml/);
+  assert.match(await (await fetch(BASE + '/sitemap.xml')).text(), /<loc>http[^<]*\/<\/loc>/);
+  const nf = await fetch(BASE + '/no/such/page', { headers: { accept: 'text/html' } });
+  assert.equal(nf.status, 404); assert.match(await nf.text(), /Page not found/);
+  const api = await fetch(BASE + '/api/no-such', { headers: { accept: 'text/html' } });
+  assert.equal(api.status, 404); assert.equal((await api.json()).code, 'not_found');
+});
+
 test('signup does not reveal whether an email is registered', async () => {
   await account('enum@example.com');
   const a = await new Client().post('/api/auth/signup', { name: 'X', email: 'enum@example.com', password: PW });
@@ -637,4 +646,51 @@ test('statement link replies: promise, dispute, paid; validated, logged, rate li
   assert.ok(m, 'digest sent'); assert.match(m.text, /Replying Buyer: Customer disputed invoice RB-1/); assert.match(m.text, /#\/w\/.+\/today/);
   await c.patch(`/api/w/${c.ws}`, { digestOn: false });
   assert.equal((await c.get(`/api/w/${c.ws}`)).data.workspace.digestOn, false);
+});
+
+test('goals, inbox, calendar and risk: computed per workspace; other companies get 404', async () => {
+  const c = await account('pulse@example.com'), other = await account('pulse-other@example.com');
+  const sub = (await c.post(`/api/w/${c.ws}/billing/checkout`, { plan: 'pro' })).data.subscriptionId;
+  await c.post(`/api/w/${c.ws}/billing/verify`, { razorpay_payment_id: 'pay_p', razorpay_subscription_id: sub, razorpay_signature: 'dev' });
+  const bad = (await c.post(`/api/w/${c.ws}/books`, { name: 'Slow Payer', contactEmail: 'ap@slow.example' })).data.id;
+  const good = (await c.post(`/api/w/${c.ws}/books`, { name: 'Quick Payer' })).data.id;
+  await inv(c, bad, 'SP-1', 9000000, -100, -130);
+  await inv(c, good, 'QP-1', 50000, 5);
+  // goal: set, shown, cleared; collected counts this month's payments; my streak starts today
+  assert.equal((await c.patch(`/api/w/${c.ws}`, { collectionGoal: -5 })).status, 400);
+  assert.equal((await c.patch(`/api/w/${c.ws}`, { collectionGoal: 10000000 })).status, 200);
+  assert.equal((await c.get(`/api/w/${c.ws}`)).data.workspace.collectionGoal, 10000000);
+  await c.post(`/api/w/${c.ws}/books/${good}/payments`, { amount: 20000, paidOn: day() });
+  let p = (await c.get(`/api/w/${c.ws}/pulse`)).data;
+  assert.equal(p.goal, 10000000); assert.equal(p.collected, 20000); assert.equal(p.streak, 1);
+  assert.deepEqual(p.team.map(t => [t.payments, t.me]), [[1, true]]);
+  assert.equal(p.stats.older90, 9000000);
+  // risk: the 100-days-late customer is high with a stop-supply nudge; the not-yet-due one is low
+  const rk = (await c.get(`/api/w/${c.ws}/insights`)).data.risks;
+  assert.deepEqual(rk.map(r => [r.name, r.band]), [['Slow Payer', 'high'], ['Quick Payer', 'low']]);
+  assert.match(rk[0].nudges.join(' '), /hold supply/);
+  // inbox: a customer dispute shows up, counts in the sidebar, and clears once handled
+  const tok = tokenOf((await c.get(`/api/w/${c.ws}/books/${bad}`)).data.statementUrl);
+  await new Client().post(`/api/public/statement/${tok}/reply`, { kind: 'dispute', invoice: 'SP-1', note: 'Short supplied' });
+  const box = (await c.get(`/api/w/${c.ws}/inbox`)).data.items;
+  assert.deepEqual(box.map(i => [i.type, i.name]), [['dispute', 'Slow Payer']]);
+  assert.equal((await c.get(`/api/w/${c.ws}`)).data.inbox, 1);
+  assert.equal((await other.post(`/api/w/${other.ws}/inbox/${box[0].id}/done`)).status, 404, 'another company cannot clear my reply');
+  assert.equal((await c.post(`/api/w/${c.ws}/inbox/abc/done`)).status, 404);
+  assert.equal((await c.post(`/api/w/${c.ws}/inbox/${box[0].id}/done`)).status, 200);
+  assert.equal((await c.get(`/api/w/${c.ws}/inbox`)).data.items.length, 0);
+  assert.ok((await c.get(`/api/w/${c.ws}/audit`)).data.events.some(e => e.action === 'inbox.handled'));
+  // calendar: due dates, a promise, and the reminders that will go out (none while the promise is pending)
+  await c.patch(`/api/w/${c.ws}`, { remindersOn: true, reminderDays: [1] });
+  const due = day(5), month = due.slice(0, 7);
+  const cal = (await c.get(`/api/w/${c.ws}/calendar?month=${month}`)).data;
+  assert.ok(cal.events.some(e => e.type === 'due' && e.day === due && e.name === 'Quick Payer' && e.amount === 30000));
+  assert.equal((await c.get(`/api/w/${c.ws}/calendar?month=2026-13`)).status, 400);
+  await c.post(`/api/w/${c.ws}/books/${bad}/activities`, { kind: 'promise', promiseOn: day(3) });
+  const cal2 = (await c.get(`/api/w/${c.ws}/calendar?month=${day(3).slice(0, 7)}`)).data;
+  assert.ok(cal2.events.some(e => e.type === 'promise' && e.day === day(3) && e.bookId === bad));
+  // other companies: every new read is 404, and their own pages hold none of my data
+  for (const u of ['/pulse', '/inbox', `/calendar?month=${month}`]) assert.equal((await other.get(`/api/w/${c.ws}${u}`)).status, 404, u);
+  const op = (await other.get(`/api/w/${other.ws}/pulse`)).data;
+  assert.deepEqual([op.collected, op.stats.customers, (await other.get(`/api/w/${other.ws}/calendar?month=${month}`)).data.events], [0, 0, []]);
 });

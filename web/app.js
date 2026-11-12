@@ -12,7 +12,7 @@ const fmtDay = ms => ms ? new Date(ms).toLocaleDateString('en-IN', { day: '2-dig
 const inr = n => '₹' + Number(n).toLocaleString('en-IN', Number.isInteger(+n) ? {} : { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 // Element builder. User data is only ever set as text, never parsed as HTML.
-try { document.documentElement.dataset.theme = localStorage.getItem('theme') || localStorage.getItem('lpTheme') || 'dark'; const dn = localStorage.getItem('density'); if (dn) document.documentElement.dataset.density = dn; } catch {}
+try { document.documentElement.dataset.theme = localStorage.getItem('theme') || localStorage.getItem('lpTheme') || 'light'; const dn = localStorage.getItem('density'); if (dn) document.documentElement.dataset.density = dn; } catch {}
 const isComfy = () => document.documentElement.dataset.density === 'comfortable';
 function toggleDensity() { const d = isComfy() ? 'compact' : 'comfortable'; document.documentElement.dataset.density = d; try { localStorage.setItem('density', d); } catch {} toast(d === 'compact' ? 'Compact view' : 'Comfortable view'); }
 const isDark = () => document.documentElement.dataset.theme ? document.documentElement.dataset.theme === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
@@ -24,7 +24,7 @@ function openPalette() {
   if (!G.me?.user || document.querySelector('.pal')) return;
   const items = [], prev = document.activeElement;
   const add = (group, label, run, hint) => items.push({ group, label, run, hint: hint || '', key: (label + ' ' + (hint || '')).toLowerCase() });
-  document.querySelectorAll('.nav a').forEach(a => add('Go to', a.textContent, () => { location.hash = a.getAttribute('href').slice(1); }));
+  document.querySelectorAll('.nav a').forEach(a => add('Go to', a.querySelector('.lbl').textContent, () => { location.hash = a.getAttribute('href').slice(1); }));
   add('Go to', 'My account', () => { location.hash = '/account'; }); if (G.me?.user?.operator) add('Go to', 'Operator console', () => { location.hash = '/ops'; });
   const wid = (location.hash.match(/^#\/w\/([^/?]+)/) || [])[1];
   const addBooks = () => G.books.list.forEach(b => add('Customers', b.name, () => go(`/w/${wid}/books/${b.id}`), b.contactEmail));
@@ -270,7 +270,8 @@ async function routeInner() {
     authFrame(h('h2', null, 'Cannot reach the server'), h('p', { class: 'muted' }, e.message), h('button', { class: 'btn', onclick: route }, 'Try again')); return;
   }
   const pub = { login: pageLogin, signup: pageSignup, forgot: pageForgot, reset: pageReset, verify: pageVerify, invite: pageInvite, mfa: pageMfa, s: pageStatement, security: pageDoc, privacy: pageDoc, terms: pageDoc };
-  if (pub[p0]) return pub[p0](p0 in DOCS ? p0 : p1);
+  const TITLES = { login: 'Log in', signup: 'Sign up', forgot: 'Forgot password', reset: 'New password', verify: 'Confirm email', invite: 'Invitation', mfa: 'Two-step sign-in' };
+  if (pub[p0]) { document.title = TITLES[p0] ? `${TITLES[p0]} · ${G.appName}` : G.appName; return pub[p0](p0 in DOCS ? p0 : p1); }
   if (!me.user) { if (hash === '/') return root.replaceChildren(pageHome()); sessionStorage.setItem('after', hash); return go(me.mfaPending ? '/mfa' : '/login'); }
   const pendingInvite = sessionStorage.getItem('invite');
   if (pendingInvite) { sessionStorage.removeItem('invite'); return go('/invite/' + pendingInvite); }
@@ -288,6 +289,10 @@ async function routeInner() {
     if (p2 === 'books' && p3) return shell(info, 'board', await pageBook(info, p3));
     if (p2 === 'today') return shell(info, 'today', await pageToday(info));
     if (p2 === 'insights') return shell(info, 'insights', await pageInsights(info));
+    if (p2 === 'inbox') return shell(info, 'inbox', await pageInbox(info));
+    if (p2 === 'calendar') return shell(info, 'calendar', await pageCalendar(info));
+    if (p2 === 'goals') return shell(info, 'goals', await pageGoals(info));
+    if (p2 === 'risk') return shell(info, 'risk', await pageRisk(info));
     if (p2 === 'team') return shell(info, 'team', await pageTeam(info));
     if (p2 === 'billing') return shell(info, 'billing', await pageBilling(info));
     if (p2 === 'activity') return shell(info, 'activity', await pageActivity(info));
@@ -315,6 +320,14 @@ const ICONS = {
   search: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z M21 21l-4.3-4.3',
   pin: 'M3 4h18v16H3z M9 4v16',
   more: 'M5 12h.01 M12 12h.01 M19 12h.01',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2 M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z',
+  calendar: 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z M16 2v4 M8 2v4 M3 10h18',
+  goals: 'M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z M12 18a6 6 0 1 0 0-12 6 6 0 0 0 0 12z M12 14a2 2 0 1 0 0-4 2 2 0 0 0 0 4z',
+  risk: 'M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z M12 8v4 M12 16h.01',
+  flame: 'M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z',
+  trophy: 'M6 9H4.5a2.5 2.5 0 0 1 0-5H6 M18 9h1.5a2.5 2.5 0 0 0 0-5H18 M4 22h16 M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22 M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22 M18 2H6v7a6 6 0 0 0 12 0V2z',
+  zap: 'M13 2 3 14h9l-1 8 10-12h-9l1-8z',
+  sparkle: 'M12 3l1.9 5.8L20 11l-6.1 2.2L12 19l-1.9-5.8L4 11l6.1-2.2z M19 3v4 M21 5h-4',
 };
 function icon(name) {
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path');
@@ -326,7 +339,7 @@ function openMenu(info, active) {
   const me = G.me, prev = document.activeElement;
   const close = () => { wrap.remove(); prev?.focus?.(); };
   const item = (label, fn, cls) => h('button', { class: 'mi ' + (cls || ''), type: 'button', onclick: () => { close(); fn(); } }, label);
-  const mobileNav = [...document.querySelectorAll('.dock .nav a')].map(a => item(a.textContent, () => { location.hash = a.getAttribute('href').slice(1); }, 'mob-only' + (a.getAttribute('aria-current') ? ' on' : '')));
+  const mobileNav = [...document.querySelectorAll('.dock .nav a')].map(a => item(a.querySelector('.lbl').textContent, () => { location.hash = a.getAttribute('href').slice(1); }, 'mob-only' + (a.getAttribute('aria-current') ? ' on' : '')));
   const sheet = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Menu' },
     h('div', { class: 'sheet-who' }, h('span', { class: 'av' }, initials(me.user.name)), h('div', null, h('b', null, me.user.name), h('small', null, me.user.email || ''))),
     me.workspaces.length ? h('div', { class: 'sheet-h' }, 'Workspace') : null,
@@ -346,11 +359,19 @@ function shell(info, active, content) {
   const me = G.me;
   const wid = info?.workspace.id;
   const n = nouns();
-  const link = (key, href, label) => h('a', { href: '#' + href, 'aria-current': active === key ? 'page' : null, title: label }, icon(key), h('span', { class: 'lbl' }, label));
+  const link = (key, href, label, count) => h('a', { href: '#' + href, 'aria-current': active === key ? 'page' : null, title: label }, icon(key), h('span', { class: 'lbl' }, label),
+    count != null ? h('em', { class: 'nav-n', hidden: !count, 'aria-label': `${count} waiting` }, count > 99 ? '99+' : count) : null);
+  const sep = label => info && h('span', { class: 'nav-sep', 'aria-hidden': 'true' }, h('span', { class: 'lbl' }, label));
   const nav = h('nav', { class: 'nav', 'aria-label': 'Sections' },
     info && link('today', `/w/${wid}/today`, 'Today'),
+    info && link('inbox', `/w/${wid}/inbox`, 'Inbox', info.inbox || 0),
     info ? link('board', `/w/${wid}`, n.Many) : link('home', '/', 'Home'),
+    info && link('calendar', `/w/${wid}/calendar`, 'Calendar'),
+    sep('Grow'),
+    info && link('goals', `/w/${wid}/goals`, 'Goals'),
+    info && link('risk', `/w/${wid}/risk`, 'Risk'),
     info && link('insights', `/w/${wid}/insights`, 'Forecast'),
+    sep('Manage'),
     info && link('team', `/w/${wid}/team`, 'Team'),
     info?.permissions['billing.read'] && link('billing', `/w/${wid}/billing`, 'Billing'),
     info?.permissions['audit.read'] && link('activity', `/w/${wid}/activity`, 'Activity'),
@@ -368,6 +389,7 @@ function shell(info, active, content) {
       h('button', { class: 'dk', type: 'button', 'aria-label': 'Search', title: 'Search', onclick: openPalette }, icon('search'), h('span', { class: 'lbl' }, 'Search'), h('kbd', null, MOD + 'K')),
       menuBtn('me', [h('span', { class: 'av sm' }, initials(me.user.name)), h('span', { class: 'lbl' }, me.user.name)], 'Menu'),
       menuBtn('more', [icon('more'), h('span', { class: 'lbl' }, 'More')], 'More'))));
+  document.title = [content?.querySelector?.('h1')?.textContent, G.appName].filter(Boolean).join(' · ');
   const banners = [];
   if (!me.user.mfa && info && ['owner', 'admin'].includes(info.role)) banners.push(h('div', { class: 'banner' }, h('span', { class: 'pill warn' }, 'Security'), 'You manage people and financial records. Turn on two-step sign-in.', h('a', { href: '#/account' }, 'Set it up')));
   const swap = () => root.replaceChildren(h('div', { class: 'shell' + (pinned ? ' pinned' : '') }, dock, h('main', { class: 'main', id: 'main' }, banners, content)));
@@ -602,7 +624,7 @@ async function pageToday(info) {
   const draw = () => {
     const m = byId(), b = m.get(queue[0]);
     head.textContent = queue.length ? `${queue.length} to go${done ? `, ${done} done` : ''}. Most urgent first: broken promises, promises due today, customers to stop supplying, GST deadlines, then the most overdue.` : '';
-    stage.append(b ? card(b) : h('div', { class: 'q-card q-done', 'data-k': 'done' }, h('h2', null, done ? 'All done for today' : 'Nobody to chase today'), h('p', { class: 'muted', style: 'margin:0' }, done ? `You followed up ${done} customer${done === 1 ? '' : 's'}. New promises and late invoices show up here tomorrow.` : 'No promises due and nothing overdue that someone has not already handled today.'), h('div', null, h('a', { class: 'btn', href: `#/w/${wid}` }, 'See all customers'))));
+    stage.append(b ? card(b) : h('div', { class: 'q-card q-done', 'data-k': 'done' }, h('h2', null, done ? 'All done for today' : 'Nobody to chase today'), h('p', { class: 'muted', style: 'margin:0' }, done ? `You followed up ${done} customer${done === 1 ? '' : 's'}. Your streak is safe for today. New promises and late invoices show up here tomorrow.` : 'No promises due and nothing overdue that someone has not already handled today.'), h('div', { class: 'row' }, done ? h('a', { class: 'btn primary', href: `#/w/${wid}/goals` }, 'See your streak') : null, h('a', { class: 'btn', href: `#/w/${wid}` }, 'See all customers'))));
     next.replaceChildren(...queue.slice(1, 9).map(id => { const x = m.get(id); return h('li', null, h('a', { href: `#/w/${wid}/books/${id}` }, x.name), h('span', { class: 'small muted' }, x.reason), h('b', { class: 'num small' }, rs(x.overdue || x.outstanding))); }));
     side.hidden = queue.length < 2;
   };
@@ -614,6 +636,7 @@ async function pageToday(info) {
     queue.shift(); away(gone, dir);
     if (verb === 'skip') { skipped.add(b.id); saveSkips(); draw(); return toast(`Skipped ${b.name} for today.`, false, { label: 'Undo', run: () => { skipped.delete(b.id); saveSkips(); queue.unshift(b.id); away(stage.querySelector('.q-card:not(.gone)'), 1); draw(); } }); }
     done++; draw();
+    if (!queue.length) celebrate();
     try { await doAction(wid, verb, b, x); }
     catch (e) { done--; queue.unshift(b.id); away(stage.querySelector('.q-card:not(.gone)'), -1); draw(); toast(e.message, true); }
   }
@@ -1069,6 +1092,206 @@ async function pageInsights(info) {
         : h('p', { class: 'small muted', style: 'margin:0' }, 'Nothing yet. Habits build up as payments are recorded.')));
 }
 
+/* ================================================================ celebrate: a short confetti burst (off under reduced motion) */
+function celebrate() {
+  if (calm.matches) return;
+  const box = h('div', { class: 'confetti', 'aria-hidden': 'true' }), cols = ['#8b7bff', '#5b3df5', '#f5b14a', '#3291ff', '#ff6b60', '#eef1f0'];
+  document.body.append(box);
+  for (let i = 0; i < 70; i++) {
+    const s = h('i', { style: `left:${50 + (Math.random() - .5) * 30}%; background:${cols[i % cols.length]}` }), a = Math.random() * Math.PI - Math.PI, v = 260 + Math.random() * 380;
+    box.append(s);
+    s.animate([{ transform: 'translate(0,0) rotate(0)', opacity: 1 }, { transform: `translate(${Math.cos(a) * v}px, ${Math.sin(a) * v + 520}px) rotate(${Math.random() * 900}deg)`, opacity: 0 }],
+      { duration: 1400 + Math.random() * 900, easing: 'cubic-bezier(.15,.6,.4,1)', fill: 'forwards' });
+  }
+  setTimeout(() => box.remove(), 2600);
+}
+const NS = 'http://www.w3.org/2000/svg';
+const svgEl = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); return e; };
+// Progress ring: share 0..1, drawn in from empty.
+function ring(share, label, sub) {
+  const r = 52, c = 2 * Math.PI * r, s = svgEl('svg', { viewBox: '0 0 120 120', class: 'ring', role: 'img', 'aria-label': label });
+  const arc = svgEl('circle', { cx: 60, cy: 60, r, class: 'ring-fg', 'stroke-dasharray': c, 'stroke-dashoffset': c });
+  s.append(svgEl('circle', { cx: 60, cy: 60, r, class: 'ring-bg' }), arc);
+  requestAnimationFrame(() => requestAnimationFrame(() => arc.setAttribute('stroke-dashoffset', c * (1 - Math.min(1, share)))));
+  return h('div', { class: 'ring-wrap' }, s, h('div', { class: 'ring-in' }, h('b', { class: 'num' }, Math.round(share * 100) + '%'), h('span', { class: 'tiny muted' }, sub)));
+}
+
+/* ================================================================ goals: monthly target, streak, badges, team board */
+const BADGES = [
+  ['first', 'zap', 'First rupee', 'Record a payment this month', (p) => p.collected > 0],
+  ['roll', 'flame', 'On a roll', 'Follow up 3 days in a row', (p) => p.streak >= 3],
+  ['week', 'flame', 'Week warrior', 'A 7-day streak (Sundays off)', (p) => p.best >= 7],
+  ['goal', 'trophy', 'Goal getter', 'Hit the monthly goal', (p) => p.goal && p.collected >= p.goal],
+  ['bank', 'billing', 'Bank wizard', 'Match a bank statement', (p) => p.stats.bankMatched],
+  ['zero', 'inbox', 'Inbox zero', 'No customer replies waiting', (p) => p.stats.customers > 0 && !p.stats.inbox],
+  ['clean', 'risk', 'Clean book', 'Nobody over 90 days late', (p) => p.stats.customers > 0 && !p.stats.older90],
+  ['queue', 'today', 'Queue cleared', 'Nobody left to call today', (p) => p.stats.outstanding > 0 && !p.stats.queue],
+];
+function goalDialog(info, now) {
+  const amt = input('goal-amt', { inputmode: 'decimal', placeholder: '5,00,000', value: now ? String(now / 100) : '' }), err = errBox();
+  dialog('Monthly collection goal', h('div', { class: 'form' }, err, field('Collect this much each month (₹)', amt, 'Everyone in the workspace sees progress toward it. Leave empty to remove it.')), close => {
+    const ok = h('button', { class: 'btn primary' }, 'Save goal');
+    ok.addEventListener('click', busy(ok, async () => {
+      const m = amt.value.trim().replace(/[₹,\s]/g, '').match(/^(\d+(?:\.\d+)?)(k|l|lac|lakh|lakhs|cr|crore)?$/i);
+      const v = m ? Math.round(parseFloat(m[1]) * (UNIT[(m[2] || '').toLowerCase()] || 1) * 100) : null;
+      if (amt.value.trim() && !(v > 0)) return showErr(err, new Error('Enter an amount like 5,00,000 or 5L.'));
+      try { await api('PATCH', `/api/w/${info.workspace.id}`, { collectionGoal: v }); close(); toast(v ? `Goal set: ${rs(v)} a month.` : 'Goal removed.'); route(); } catch (e) { showErr(err, e); }
+    }));
+    return [h('button', { class: 'btn ghost', onclick: close }, 'Cancel'), ok];
+  });
+}
+async function pageGoals(info) {
+  const wid = info.workspace.id, p = await api('GET', `/api/w/${wid}/pulse`), canSet = info.permissions['workspace.update'];
+  const [y, m, dd] = p.today.split('-').map(Number), daysIn = new Date(Date.UTC(y, m, 0)).getUTCDate(), left = daysIn - dd + 1;
+  const toGo = p.goal ? Math.max(0, p.goal - p.collected) : 0, share = p.goal ? p.collected / p.goal : 0;
+  const delta = p.lastMonth ? Math.round((p.collected / p.lastMonth - 1) * 100) : null;
+  const max = Math.max(1, ...Object.values(p.daily)), pace = p.goal ? p.goal / daysIn : 0;
+  const bars = h('div', { class: 'gl-bars', role: 'img', 'aria-label': 'Collections per day this month' }, Array.from({ length: daysIn }, (_, i) => {
+    const d = `${p.today.slice(0, 8)}${String(i + 1).padStart(2, '0')}`, v = p.daily[d] || 0;
+    return h('span', { class: (d === p.today ? 'on ' : '') + (d > p.today ? 'fut' : ''), style: `--h:${Math.max(v ? 6 : 2, Math.round(v / Math.max(max, pace) * 100))}%; --i:${i}`, title: `${dayLabel(d)}: ${v ? rs(v) : 'nothing'}` });
+  }), pace ? h('i', { class: 'gl-pace', style: `bottom:${Math.round(pace / Math.max(max, pace) * 100)}%`, title: `${rs(pace)} a day reaches the goal` }) : null);
+  const earned = BADGES.filter(b => b[4](p)).length;
+  const dots = Array.from({ length: 28 }, (_, i) => { const d = addDays(p.today, i - 27); return h('i', { class: p.activeDays.includes(d) ? 'on' : new Date(d).getUTCDay() === 0 ? 'off' : '', title: dayLabel(d) }); });
+  const medal = ['🥇', '🥈', '🥉'];
+  const view = h('div', { class: 'stack' },
+    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, info.workspace.name), h('h1', null, 'Goals'), h('div', { class: 'small muted' }, `${new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' })} · ${left} day${left === 1 ? '' : 's'} left`)),
+      canSet ? h('button', { class: 'btn', onclick: () => goalDialog(info, p.goal) }, p.goal ? 'Change goal' : 'Set a goal') : null),
+    h('div', { class: 'gl-top' },
+      h('section', { class: 'panel gl-hero' },
+        p.goal ? ring(share, `${Math.round(share * 100)}% of the monthly goal`, 'of goal') : h('div', { class: 'ring-wrap empty-ring' }, h('b', null, '₹'), h('span', { class: 'tiny muted' }, 'no goal yet')),
+        h('div', { class: 'stack gl-figs' },
+          h('div', null, h('span', { class: 'small muted' }, 'Collected this month'), h('div', { class: 'gl-big' }, roll(wid + 'gcol', p.collected, rs))),
+          h('div', { class: 'gl-row' },
+            p.goal ? h('div', null, h('span', { class: 'tiny muted' }, toGo ? 'Still to collect' : 'Goal'), h('b', { class: 'num' }, toGo ? rs(toGo) : 'Reached')) : null,
+            p.goal && toGo ? h('div', null, h('span', { class: 'tiny muted' }, 'Needed a day'), h('b', { class: 'num' }, rs(toGo / left))) : null,
+            h('div', null, h('span', { class: 'tiny muted' }, 'vs last month'), h('b', { class: 'num ' + (delta == null ? '' : delta >= 0 ? 'up' : 'late') }, delta == null ? '–' : (delta >= 0 ? '▲ ' : '▼ ') + Math.abs(delta) + '%'))),
+          !p.goal ? h('p', { class: 'small muted', style: 'margin:0' }, canSet ? 'Set a monthly target and the whole team sees the ring fill up as payments land.' : 'Ask the owner to set a monthly target.') : null)),
+      h('section', { class: 'panel gl-streak' },
+        h('div', { class: 'spread' }, h('h2', null, 'Your streak'), h('span', { class: 'tiny faint' }, `best ${p.best}`)),
+        h('div', { class: 'gl-flame' + (p.streak ? ' lit' : '') }, icon('flame'), h('b', { class: 'num' }, p.streak), h('span', { class: 'small muted' }, p.streak === 1 ? 'day' : 'days')),
+        h('div', { class: 'gl-dots', role: 'img', 'aria-label': `Active on ${p.activeDays.length} of the last 28 days` }, dots),
+        h('p', { class: 'tiny faint', style: 'margin:0' }, p.activeDays.includes(p.today) ? 'Done for today. Come back tomorrow to keep it going.' : 'Log one call, promise or payment today to keep it alive. Sundays never break it.'))),
+    h('section', { class: 'panel stack' }, h('div', { class: 'spread' }, h('h2', null, 'Day by day'), pace ? h('span', { class: 'tiny muted' }, h('i', { class: 'gl-key' }), ` ${rs(pace)} a day reaches the goal`) : null), bars),
+    h('div', { class: 'grid2 gl-low' },
+      h('section', { class: 'panel stack' }, h('div', { class: 'spread' }, h('h2', null, 'Badges'), h('span', { class: 'small muted' }, `${earned} of ${BADGES.length}`)),
+        h('div', { class: 'badges' }, BADGES.map(([k, ic, name, how, test], i) => { const on = !!test(p); return h('div', { class: 'badge' + (on ? ' on' : ''), style: `--i:${i}`, title: how }, h('span', { class: 'badge-ic' }, icon(ic)), h('b', null, name), h('span', { class: 'tiny muted' }, on ? 'Earned' : how)); }))),
+      h('section', { class: 'panel stack' }, h('div', { class: 'spread' }, h('h2', null, 'Team this month'), h('span', { class: 'tiny faint' }, '1 point a follow-up, 3 a payment')),
+        h('ol', { class: 'lb' }, p.team.map((t, i) => h('li', { class: t.me ? 'me' : '' }, h('span', { class: 'lb-r' }, medal[i] && t.points ? medal[i] : i + 1), h('span', { class: 'av sm' }, initials(t.name)),
+          h('div', { class: 'lb-n' }, h('b', null, t.name + (t.me ? ' (you)' : '')), h('span', { class: 'tiny muted' }, `${t.followups} follow-up${t.followups === 1 ? '' : 's'} · ${t.payments} payment${t.payments === 1 ? '' : 's'}`)),
+          h('b', { class: 'num' }, t.points)))))));
+  if (p.goal && p.collected >= p.goal) { const k = `goal-cheer:${wid}:${p.today.slice(0, 7)}`; try { if (!localStorage.getItem(k)) { localStorage.setItem(k, '1'); setTimeout(celebrate, 400); } } catch {} }
+  return view;
+}
+
+/* ================================================================ inbox: replies and broken promises that need a person */
+const INBOX = { missed: ['Missed promise', 'bad'], paid: ['Says they paid', 'good'], dispute: ['Dispute', 'warn'], promise: ['Promised on the link', ''] };
+async function pageInbox(info) {
+  const wid = info.workspace.id, canEdit = info.permissions['books.update'];
+  let d = await api('GET', `/api/w/${wid}/inbox`), filter = 'all';
+  const list = h('div', { class: 'ib-list' }), tabs = h('div', { class: 'seg', role: 'group', 'aria-label': 'Show' });
+  const gone = (it, el) => { el.classList.add('gone'); d.items = d.items.filter(x => x !== it); setTimeout(draw, calm.matches ? 0 : 280); };
+  const handled = async (it, el) => { try { await api('POST', `/api/w/${wid}/inbox/${it.id}/done`, {}); gone(it, el); } catch (e) { toast(e.message, true); } };
+  const book = it => ({ id: it.bookId, name: it.name });
+  const acts = (it) => {
+    if (!canEdit) return null;
+    const el = () => list.querySelector(`[data-k="${it.id || 'm' + it.bookId}"]`);
+    if (it.type === 'missed') return [
+      h('button', { class: 'btn sm primary', onclick: () => promiseDialog(book(it), async (on, text) => { try { await doAction(wid, 'promise', book(it), { on, text }); gone(it, el()); } catch (e) { toast(e.message, true); } }) }, 'New date'),
+      h('button', { class: 'btn sm', onclick: async () => { try { await doAction(wid, 'call', book(it), { text: 'Called about the missed promise' }); } catch (e) { toast(e.message, true); } } }, 'Log a call'),
+      h('button', { class: 'btn sm ghost', onclick: async () => { try { await api('DELETE', `/api/w/${wid}/books/${it.bookId}/promise`); toast('Promise cleared.'); gone(it, el()); } catch (e) { toast(e.message, true); } } }, 'Clear promise')];
+    return [it.type === 'paid' ? h('a', { class: 'btn sm primary', href: `#/w/${wid}/books/${it.bookId}` }, 'Check and record') : null,
+      h('button', { class: 'btn sm' + (it.type === 'paid' ? '' : ' primary'), onclick: () => handled(it, el()) }, 'Mark handled')];
+  };
+  const draw = () => {
+    const count = t => d.items.filter(i => t === 'all' || i.type === t).length;
+    tabs.replaceChildren(...[['all', 'All'], ['missed', 'Missed'], ['paid', 'Paid'], ['dispute', 'Disputes'], ['promise', 'Promises']].map(([k, l]) => h('button', { 'aria-pressed': String(filter === k), onclick: () => { filter = k; draw(); } }, l, count(k) ? h('em', { class: 'seg-n' }, count(k)) : null)));
+    const items = d.items.filter(i => filter === 'all' || i.type === filter);
+    flip(list, () => list.replaceChildren(...(items.length ? items.map(it => h('article', { class: 'ib ib-' + it.type, 'data-k': it.id || 'm' + it.bookId },
+      h('span', { class: 'ib-dot', 'aria-hidden': 'true' }),
+      h('div', { class: 'ib-body' },
+        h('div', { class: 'spread' }, h('div', { class: 'row' }, h('a', { class: 'ib-name', href: `#/w/${wid}/books/${it.bookId}` }, it.name), h('span', { class: 'pill ' + INBOX[it.type][1] }, INBOX[it.type][0])),
+          h('span', { class: 'tiny faint' }, it.at ? fmtDate(it.at) : `${rs(it.amount)} unpaid`)),
+        h('p', { class: 'small', style: 'margin:0' }, it.text),
+        h('div', { class: 'row' }, acts(it))))) : [h('div', { class: 'ib-zero', 'data-k': 'zero' }, h('span', { class: 'ib-zero-ic' }, icon('inbox')), h('h2', null, d.items.length ? 'Nothing here' : 'Inbox zero'), h('p', { class: 'muted', style: 'margin:0' }, d.items.length ? 'Try another filter.' : 'No customer replies or missed promises waiting. Replies from statement links land here.'))])));
+    const n = document.querySelector('.nav a[href$="/inbox"] .nav-n'); if (n) { n.textContent = d.items.length; n.hidden = !d.items.length; }
+  };
+  G.refresh = async () => { d = await api('GET', `/api/w/${wid}/inbox`); draw(); };
+  draw();
+  return h('div', { class: 'stack' },
+    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, info.workspace.name), h('h1', null, 'Inbox'), h('div', { class: 'small muted' }, 'Customer replies from statement links, and promises that passed unpaid.')), tabs),
+    list);
+}
+
+/* ================================================================ calendar: dues, promises and reminders by day */
+const CAL = { due: 'Due', promise: 'Promised', remind: 'Reminder' };
+async function pageCalendar(info) {
+  const wid = info.workspace.id, q = new URLSearchParams(location.hash.split('?')[1] || ''), now = todayIST();
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(q.get('m') || '') ? q.get('m') : now.slice(0, 7);
+  const d = await api('GET', `/api/w/${wid}/calendar?month=${month}`);
+  const first = month + '-01', lead = (new Date(first).getUTCDay() + 6) % 7, daysIn = new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0)).getUTCDate();
+  const shift = n => { const [y, m] = month.split('-').map(Number), t = new Date(Date.UTC(y, m - 1 + n, 1)); return t.toISOString().slice(0, 7); };
+  const by = new Map(); for (const e of d.events) { if (!by.has(e.day)) by.set(e.day, []); by.get(e.day).push(e); }
+  let sel = by.has(now) || now.startsWith(month) ? now : (d.events[0]?.day || first);
+  const sum = t => d.events.filter(e => e.type === t).reduce((s, e) => s + e.amount, 0);
+  const side = h('aside', { class: 'panel cal-day stack' }), grid = h('div', { class: 'cal-grid', role: 'grid', 'aria-label': 'Month' });
+  const drawSide = () => {
+    const ev = by.get(sel) || [];
+    side.replaceChildren(h('div', { class: 'spread' }, h('h2', null, dayLabel(sel)), h('span', { class: 'tiny faint' }, sel === now ? 'today' : '')),
+      ev.length ? h('ul', { class: 'cal-list' }, ev.map(e => h('li', { class: 'cal-' + e.type }, h('i'), h('div', null, h('a', { href: `#/w/${wid}/books/${e.bookId}` }, e.name), h('div', { class: 'tiny muted' }, CAL[e.type], e.type === 'remind' ? ' email goes out' : '')), h('b', { class: 'num small' }, rs(e.amount)))))
+        : h('p', { class: 'small muted', style: 'margin:0' }, 'Nothing on this day.'));
+    grid.querySelectorAll('.cal-c').forEach(c => c.setAttribute('aria-selected', String(c.dataset.d === sel)));
+  };
+  grid.append(...['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map(x => h('div', { class: 'cal-h' }, x)), ...Array.from({ length: lead }, () => h('div', { class: 'cal-c pad' })),
+    ...Array.from({ length: daysIn }, (_, i) => {
+      const day = `${month}-${String(i + 1).padStart(2, '0')}`, ev = by.get(day) || [];
+      return h('button', { class: 'cal-c' + (day === now ? ' now' : '') + (day < now ? ' past' : ''), 'data-d': day, type: 'button', style: `--i:${i}`, 'aria-label': `${dayLabel(day)}: ${ev.length} item${ev.length === 1 ? '' : 's'}`, onclick: () => { sel = day; drawSide(); } },
+        h('span', { class: 'cal-n' }, i + 1),
+        h('span', { class: 'cal-evs' }, ev.slice(0, 3).map(e => h('span', { class: 'cal-e cal-' + e.type }, h('i'), h('span', { class: 'cal-t' }, e.name)))),
+        ev.length > 3 ? h('span', { class: 'tiny faint cal-more' }, `+${ev.length - 3} more`) : null,
+        h('span', { class: 'cal-dots' }, [...new Set(ev.map(e => e.type))].map(t => h('i', { class: 'cal-' + t }))));
+    }));
+  drawSide();
+  const label = new Date(first).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  return h('div', { class: 'stack' },
+    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, info.workspace.name), h('h1', null, 'Calendar'), h('div', { class: 'small muted' }, label)),
+      h('div', { class: 'row' }, h('a', { class: 'btn sm', href: `#/w/${wid}/calendar?m=${shift(-1)}`, 'aria-label': 'Previous month' }, '←'), h('a', { class: 'btn sm', href: `#/w/${wid}/calendar` }, 'This month'), h('a', { class: 'btn sm', href: `#/w/${wid}/calendar?m=${shift(1)}`, 'aria-label': 'Next month' }, '→'))),
+    h('div', { class: 'statbar static cal-sum' },
+      h('div', null, h('span', { class: 'small muted' }, h('i', { class: 'cal-key cal-due' }), 'Falling due'), h('span', { class: 'v' }, rs(sum('due')))),
+      h('div', null, h('span', { class: 'small muted' }, h('i', { class: 'cal-key cal-promise' }), 'Promised'), h('span', { class: 'v' }, rs(sum('promise')))),
+      h('div', null, h('span', { class: 'small muted' }, h('i', { class: 'cal-key cal-remind' }), 'Reminder emails'), h('span', { class: 'v' }, d.remindersOn ? String(d.events.filter(e => e.type === 'remind').length) : 'Off'),
+        !d.remindersOn && info.permissions['workspace.update'] ? h('a', { class: 'tiny', href: `#/w/${wid}/settings` }, 'Turn on') : null)),
+    h('div', { class: 'cal-wrap' }, h('div', { class: 'panel cal-panel' }, grid), side));
+}
+
+/* ================================================================ risk: a score per customer and what to do next */
+const BAND = { high: ['High risk', 'bad'], watch: ['Watch', 'warn'], low: ['Low risk', 'good'] };
+async function pageRisk(info) {
+  const wid = info.workspace.id, d = await api('GET', `/api/w/${wid}/insights`);
+  let band = 'all';
+  const tbody = h('tbody'), tiles = h('div', { class: 'statbar rk-tiles', role: 'group', 'aria-label': 'Filter by risk' });
+  const of = b => d.risks.filter(r => r.band === b);
+  const draw = () => {
+    tiles.replaceChildren(...Object.entries(BAND).map(([k, [l]]) => h('button', { 'aria-pressed': String(band === k), class: 'rk-' + k, onclick: () => { band = band === k ? 'all' : k; draw(); } },
+      h('span', { class: 'small muted' }, l), roll(wid + 'rk' + k, of(k).reduce((s, r) => s + r.outstanding, 0), rs), h('span', { class: 'tiny faint' }, `${of(k).length} ${of(k).length === 1 ? 'customer' : 'customers'}`))));
+    const rows = d.risks.filter(r => band === 'all' || r.band === band);
+    flip(tbody, () => tbody.replaceChildren(...(rows.length ? rows.map(r => h('tr', { 'data-k': r.id },
+      h('td', { class: 'name' }, h('a', { href: `#/w/${wid}/books/${r.id}` }, r.name)),
+      h('td', null, h('div', { class: 'rk-meter rk-' + r.band, role: 'meter', 'aria-valuenow': r.score, 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-label': 'Risk score' }, h('span', { style: `--w:${r.score}%` }), h('b', { class: 'num' }, r.score))),
+      h('td', null, h('span', { class: 'pill ' + BAND[r.band][1] }, BAND[r.band][0])),
+      h('td', { class: 'num r' }, r.overdue ? h('span', { class: 'late' }, rs(r.overdue)) : '–', r.daysLate ? h('div', { class: 'tiny faint' }, `${r.daysLate} days`) : null),
+      h('td', { class: 'small muted rk-tip' }, r.nudges[0] || '–'))) : [h('tr', { 'data-k': 'empty' }, h('td', { colspan: 5 }, h('div', { class: 'empty' }, d.risks.length ? 'Nobody in this band.' : 'Nobody owes you anything right now.')))])));
+  };
+  draw();
+  const nudges = d.risks.flatMap(r => r.nudges.map((t, i) => ({ r, t, i }))).filter(x => x.r.band !== 'low' || x.i === 0).slice(0, 6);
+  return h('div', { class: 'stack' },
+    h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, info.workspace.name), h('h1', null, 'Risk'), h('div', { class: 'small muted' }, 'Who is likely to pay late, and the next best move for each.'))),
+    tiles,
+    nudges.length ? h('section', { class: 'panel stack nudges' }, h('div', { class: 'spread' }, h('h2', null, h('span', { class: 'spark', 'aria-hidden': 'true' }, icon('sparkle')), ' Smart nudges'), h('span', { class: 'tiny faint' }, 'From payment habits, promises and due dates')),
+      h('ul', { class: 'nudge-list' }, nudges.map(({ r, t }, i) => h('li', { style: `--i:${i}` }, h('span', { class: 'pill ' + BAND[r.band][1] }, r.score), h('div', null, h('a', { href: `#/w/${wid}/books/${r.id}` }, r.name), h('div', { class: 'small muted' }, t)))))) : null,
+    h('div', { class: 'tbl-wrap' }, h('table', { class: 'board rk' }, h('thead', null, h('tr', null, h('th', null, 'Customer'), h('th', null, 'Score'), h('th', null, 'Band'), h('th', { class: 'r' }, 'Overdue'), h('th', null, 'Next best move'))), tbody)),
+    h('p', { class: 'tiny faint', style: 'margin:0' }, 'Score out of 100: how late they are now, how late they usually pay, promises broken, credit limit and stop-supply. 60 and up is high risk, 30 and up is worth watching.'));
+}
+
 /* ================================================================ Samadhaan case pack */
 // A dated, printable record of a delayed payment for the MSME Samadhaan portal (samadhaan.msme.gov.in): who, what is
 // owed, the interest the MSMED Act adds, and every follow-up. The supplier files it themselves.
@@ -1399,34 +1622,62 @@ function pageHome() {
     h('a', { class: 'lp-btn ' + (featured ? 'solid' : 'line'), href: '#/signup' }, price === '₹0' ? 'Start free' : 'Get ' + name));
   const faq = (q, a) => h('details', { class: 'lp-q' }, h('summary', null, q), h('p', null, a));
   const trial = trialText();
+  // Each word in its own clipped box so the headline can rise in word by word.
+  const words = (t, o) => t.split(' ').map((w, i) => [i ? ' ' : null, h('span', { class: 'w' }, h('span', { style: `--i:${o + i}` }, w))]);
+  const signedIn = !!G.me?.user;
+  document.title = 'Statement Desk · Get paid on time, without the chasing';
 
   const page = h('div', { class: 'lp' },
-    h('a', { class: 'lp-announce', href: '#/signup' }, trial ? `New workspaces get Pro free for ${trial}` : 'Automatic payment reminders for Indian businesses', h('span', { 'aria-hidden': 'true' }, ' →')),
-    lpNav([jump('features', 'Features'), jump('how', 'How it works'), jump('pricing', 'Pricing'), h('a', { href: '#/security' }, 'Security'), jump('faq', 'FAQ')]),
+    h('div', { class: 'lp-progress', 'aria-hidden': 'true' }),
+    h('a', { class: 'lp-announce', href: '#/signup' }, h('b', null, 'New'), trial ? ` Inbox, calendar, goals and risk scores. Pro free for ${trial}` : ' Inbox, calendar, goals and risk scores for your receivables', h('span', { 'aria-hidden': 'true' }, ' →')),
+    lpNav([jump('features', 'Features'), jump('smart', 'Smart desk'), jump('pricing', 'Pricing'), h('a', { href: '#/security' }, 'Security'), jump('faq', 'FAQ')]),
     h('main', null,
-      h('section', { class: 'lp-hero' }, h('div', { class: 'lp-wrap lp-hero-in' },
-        h('div', { class: 'lp-hero-copy' },
-          h('p', { class: 'lp-kicker' }, h('i', null), 'Receivables for Indian businesses'),
-          h('h1', null, 'Get paid on time, ', h('em', null, 'without the chasing.')),
-          h('p', { class: 'lp-sub' }, 'Import unpaid invoices from Tally or Excel. Each customer gets their statement of account with a UPI pay button, and polite reminders go out before and after every due date. Your team logs calls and payment promises in one place.'),
-          h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Get started'), jump('how', 'See how it works', 'lp-btn line lg')),
-          h('p', { class: 'lp-fine' }, trial ? `Pro free for your first ${trial}. No card needed.` : 'Free plan available. No card needed.')),
-        h('div', { class: 'lp-glow', 'aria-hidden': 'true' }, Array.from({ length: 9 }, (_, i) => h('i', { style: `--i:${i}` }))))),
-      h('section', { class: 'lp-trust' }, h('div', { class: 'lp-wrap lp-trust-in' },
-        ['Imports from Tally and Excel', 'UPI pay link and QR', 'Automatic email reminders', 'MSME 45-day notice', 'Two-step sign-in and audit trail'].map(t => h('span', null, tick.cloneNode(true), t)))),
+      h('section', { class: 'lp-hero lp-hero3' }, h('div', { class: 'lp-stage' },
+        h('div', { class: 'lp-float', 'aria-hidden': 'true' },
+          h('div', { class: 'fl fl-note', style: '--d:1' }, h('i', { class: 'fl-pin' }), h('p', null, 'Sharma said cheque on Friday. Logged the promise, so reminders wait till then.')),
+          h('div', { class: 'fl fl-tick', style: '--d:2' }, lpIco('M5 12.5l4.5 4.5L19 7.5')),
+          h('div', { class: 'fl fl-clock', style: '--d:2.4' }, lpIco('M12 7v5l3 2 M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z')),
+          h('div', { class: 'fl fl-rem', style: '--d:1.4' }, h('b', null, 'Reminders'), h('div', { class: 'fl-li' }, h('small', null, 'Going out today'), h('strong', { class: 'fl-who' }, 'Nova Retail LLP'), h('span', { class: 'fl-what' }, '₹86,500 · due in 3 days')), h('em', null, h('i'), '09:00 · email sent')),
+          h('div', { class: 'fl fl-queue', style: '--d:1.8' }, h('b', null, 'Today’s calls'), [['Sharma Traders', '₹1,18,000', 78, 'Promise missed'], ['Kapoor & Sons', '₹24,000', 45, 'GST lapses soon']].map(([n, a, pc, t]) => h('div', { class: 'fl-row' }, h('span', { class: 'fl-n' }, h('em', null, n.split(' ').map(w => w[0]).join('').slice(0, 2)), n), h('small', null, t), h('i', { style: `--p:${pc}%` }), h('strong', null, a)))),
+          h('div', { class: 'fl fl-apps', style: '--d:1.2' }, h('b', null, 'Works with what you use'), h('div', null, ['Tally', 'Excel', 'UPI', 'WhatsApp'].map((t, i) => h('span', { class: 'app a' + i }, h('i', null, t.slice(0, 1)), t))))),
+        h('div', { class: 'lp-wrap lp-hero-c' },
+          h('span', { class: 'lp-appicon', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')),
+          h('h1', { 'aria-label': 'Get paid on time, without the chasing.' }, h('span', { 'aria-hidden': 'true' }, words('Get paid on time,', 0), h('span', { class: 'lp-h1b' }, words('without the chasing.', 4)))),
+          h('p', { class: 'lp-sub' }, 'Import unpaid invoices from Tally or Excel. Customers get a statement with a UPI pay button, reminders go out on their own, and your team gets one ranked list of who to call.'),
+          h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free', h('span', { class: 'lp-arr', 'aria-hidden': 'true' }, '→')), jump('how', 'See how it works', 'lp-btn line lg')),
+          h('p', { class: 'lp-fine' }, trial ? `Pro free for your first ${trial}. No card needed.` : 'Free plan available. No card needed.')))),
+      h('section', { class: 'lp-trust' }, h('div', { class: 'lp-trust-in' }, [0, 1].map(k => h('div', { class: 'lp-mq', 'aria-hidden': k ? 'true' : null },
+        ['Imports from Tally and Excel', 'UPI pay link and QR', 'Automatic email reminders', 'Bank statement matching', 'Customers reply on the link', 'GST 180-day alerts', 'MSME interest worked out', 'Two-step sign-in and audit trail'].map(t => h('span', null, tick.cloneNode(true), t)))))),
       h('section', { class: 'lp-sec lp-demo' }, h('div', { class: 'lp-wrap' },
         h('p', { class: 'lp-eyebrow' }, 'The collections screen'), h('h2', null, 'See who owes what, and who is late'),
         h('div', { class: 'lp-shot', role: 'img', 'aria-label': 'Preview of the Statement Desk receivables screen with sample data' },
-          h('div', { class: 'lp-bar' }, h('i', null), h('i', null), h('i', null), h('span', null, 'statementdesk · Receivables')),
+          h('div', { class: 'lp-bar' }, h('i', null), h('i', null), h('i', null), h('span', null, 'statementdesk · Receivables'), h('em', { class: 'lp-live' }, 'Live')),
           h('div', { class: 'lp-app' },
-            h('aside', null, h('b', null, 'Customers'), ...['Sharma Traders', 'Nova Retail', 'Kapoor & Sons', 'Bright Dental'].map((n, i) => h('span', { class: i === 0 ? 'on' : '' }, n, h('em', { class: 'dot s' + i }))), h('b', { class: 'gap' }, 'This month'), h('span', null, '₹3.1 lakh collected')),
+            h('aside', null, h('b', null, 'Customers'), ...['Sharma Traders', 'Nova Retail', 'Kapoor & Sons', 'Bright Dental'].map((n, i) => h('span', { class: i === 0 ? 'on' : '' }, n, h('em', { class: 'dot s' + i }))), h('b', { class: 'gap' }, 'This month'), h('span', { class: 'lp-month' }, '₹3.1 lakh collected')),
             h('div', { class: 'lp-main' },
               h('div', { class: 'lp-stats' }, [['Outstanding', '₹4,82,300', 'cr'], ['Paid on time', '94%', ''], ['Late customers', '2', 'warn']].map(([a, b, c]) => h('div', null, h('small', null, a), h('strong', { class: c }, b)))),
               h('div', { class: 'lp-table' },
-                row('INV-1102', 'Nova Retail LLP', 'Due in 5 days', '₹86,500', 'a'), row('INV-1090', 'Bright Dental', 'Reminder sent', '₹42,000', 'b'),
+                row('INV-1102', 'Nova Retail LLP', 'Due in 5 days', '₹86,500', 'a'), row('INV-1041', 'Sharma Traders', '12 days late', '₹1,18,000', 'w'),
                 row('INV-1077', 'Kapoor & Sons', 'Promised 18 Nov', '₹24,000', 'c'), row('INV-1063', 'Acme Traders', 'Due today', '₹31,800', 'd'),
-                row('INV-1041', 'Sharma Traders', '12 days late', '₹1,18,000', 'w')))))
+                row('INV-1090', 'Bright Dental', 'Reminder sent', '₹42,000', 'b')))))
       )),
+      h('section', { class: 'lp-sec', id: 'smart' }, h('div', { class: 'lp-wrap' },
+        h('p', { class: 'lp-eyebrow' }, 'Smart desk'), h('h2', null, 'A collections desk your team will actually open'),
+        h('p', { class: 'lp-lead' }, 'Goals and streaks make chasing feel like progress. The inbox, calendar and risk scores tell everyone what to do next.'),
+        h('div', { class: 'lp-bento' },
+          h('div', { class: 'bt bt-goal' }, h('div', { class: 'bt-h' }, h('b', null, 'Goals & streaks'), h('span', null, 'November')),
+            h('div', { class: 'bt-goal-in' },
+              h('div', { class: 'bt-ring', 'aria-hidden': 'true' }, (() => { const g = svgEl('svg', { viewBox: '0 0 120 120' }); g.append(svgEl('circle', { cx: 60, cy: 60, r: 50, class: 'bg' }), svgEl('circle', { cx: 60, cy: 60, r: 50, class: 'fg', pathLength: 100 })); return g; })(), h('strong', null, '72%')),
+              h('div', { class: 'bt-goal-f' }, h('small', null, 'Collected this month'), h('strong', null, '₹7,24,000'), h('span', null, 'of a ₹10 lakh goal · ₹23,000 a day to go'),
+                h('div', { class: 'bt-streak' }, h('span', { class: 'bt-fire', 'aria-hidden': 'true' }, lpIco('M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.07-2.14-.22-4.05 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.15.43-2.29 1-3a2.5 2.5 0 0 0 2.5 2.5z')), h('b', null, '12-day streak'), h('span', null, 'Sundays off')))),
+            h('ol', { class: 'bt-lb' }, [['Priya', 64], ['Rahul', 51], ['You', 47]].map(([n, pts], i) => h('li', { class: n === 'You' ? 'me' : '' }, h('span', null, i + 1), h('b', null, n), h('i', { style: `--w:${pts}%` }), h('em', null, pts + ' pts'))))),
+          h('div', { class: 'bt bt-inbox' }, h('div', { class: 'bt-h' }, h('b', null, 'Inbox'), h('span', { class: 'bt-n' }, '3')),
+            [['ok', 'Kapoor & Sons', 'Says they paid ₹24,000, UTR 4471'], ['wr', 'Acme Traders', 'Disputed INV-1063: rate differs from PO'], ['', 'Bright Dental', 'Promised on the link to pay by 18 Nov']].map(([k, n, t], i) => h('div', { class: 'bt-msg ' + k, style: `--i:${i}` }, h('i'), h('div', null, h('b', null, n), h('span', null, t))))),
+          h('div', { class: 'bt bt-cal' }, h('div', { class: 'bt-h' }, h('b', null, 'Calendar'), h('span', null, 'dues · promises · reminders')),
+            h('div', { class: 'bt-grid', 'aria-hidden': 'true' }, Array.from({ length: 35 }, (_, i) => h('span', { class: [3, 10, 17, 24].includes(i) ? 'due' : [8, 22].includes(i) ? 'pr' : [5, 12, 13, 26].includes(i) ? 'rm' : i === 15 ? 'now' : '' }, i < 30 ? i + 1 : '')))),
+          h('div', { class: 'bt bt-risk' }, h('div', { class: 'bt-h' }, h('b', null, 'Risk & smart nudges'), h('span', null, 'score / 100')),
+            [['Sharma Traders', 82], ['Nova Retail', 46], ['Bright Dental', 12]].map(([n, sc]) => h('div', { class: 'bt-meter' + (sc >= 60 ? ' hi' : sc >= 30 ? ' mid' : '') }, h('span', null, n), h('i', { style: `--w:${sc}%` }), h('b', null, sc))),
+            h('p', { class: 'bt-nudge' }, h('span', { 'aria-hidden': 'true' }, '✦'), ' Nova usually pays 12 days late. Send the statement before the 20th, not after.'))))),
       h('section', { class: 'lp-sec', id: 'features' }, h('div', { class: 'lp-wrap' },
         h('p', { class: 'lp-eyebrow' }, 'Features'), h('h2', null, 'The follow-up, done for you'),
         h('p', { class: 'lp-lead' }, 'Statements, reminders and the payment link go out on their own. Your team only calls the customers who still have not paid.'),
@@ -1470,12 +1721,14 @@ function pageHome() {
         h('h2', null, 'Get this month’s payments in on time'),
         h('p', { class: 'lp-lead' }, 'Create a free workspace in under a minute.'),
         h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free'), h('a', { class: 'lp-btn line lg', href: '#/login' }, 'Sign in'))))),
-    lpFoot());
+    lpFoot(),
+    // Phones: the sign-up button follows you down the page once the hero's buttons scroll away.
+    h('div', { class: 'lp-sticky' }, signedIn ? h('a', { class: 'lp-btn solid lg', href: '#/w' }, 'Open app') : h('a', { class: 'lp-btn solid lg', href: '#/signup' }, trial ? `Start free · Pro for ${trial}` : 'Start free')));
   lpInit(page);
   return page;
 }
 
-function lpIco(d) { const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'); for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) s.setAttribute(k, v); p.setAttribute('d', d); s.append(p); return h('span', { class: 'lp-ico', 'aria-hidden': 'true' }, s); }
+function lpIco(d) { const NS = 'http://www.w3.org/2000/svg', s = document.createElementNS(NS, 'svg'), p = document.createElementNS(NS, 'path'); for (const [k, v] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' })) s.setAttribute(k, v); p.setAttribute('d', d); p.setAttribute('pathLength', '100'); s.append(p); return h('span', { class: 'lp-ico', 'aria-hidden': 'true' }, s); }
 const ico = lpIco;
 // Header shared by the landing and policy pages.
 function lpNav(links) {
@@ -1564,36 +1817,62 @@ function lpInit(page) {
   // One theme for landing, sign-in and the app: the same 'theme' key and the same OS default.
   page.dataset.theme = isDark() ? 'dark' : 'light';
   page.querySelector('.lp-theme').addEventListener('click', () => { toggleTheme(); page.dataset.theme = isDark() ? 'dark' : 'light'; });
-  const nav = page.querySelector('.lp-nav');
-  const onScroll = () => { if (!page.isConnected) return removeEventListener('scroll', onScroll); nav.classList.toggle('stuck', scrollY > 8); };
+  const nav = page.querySelector('.lp-nav'), heroCta = page.querySelector('.lp-hero .lp-cta'), final = page.querySelector('.lp-final'), sticky = page.querySelector('.lp-sticky');
+  const onScroll = () => {
+    if (!page.isConnected) return removeEventListener('scroll', onScroll);
+    nav.classList.toggle('stuck', scrollY > 8);
+    sticky?.classList.toggle('show', heroCta.getBoundingClientRect().bottom < 0 && final.getBoundingClientRect().top > innerHeight);
+  };
   addEventListener('scroll', onScroll, { passive: true });
   page.addEventListener('pointermove', e => {
     const c = e.target.closest?.('.lp-card,.lp-plan,.lp-box,.lp-step'); if (!c) return;
     const b = c.getBoundingClientRect(); c.style.setProperty('--mx', e.clientX - b.left + 'px'); c.style.setProperty('--my', e.clientY - b.top + 'px');
   }, { passive: true });
-  if (reduce) return;
-  const els = [...page.querySelectorAll('.lp-sec .lp-eyebrow,.lp-sec h2,.lp-sec .lp-lead,.lp-card,.lp-step,.lp-plan,.lp-box,.lp-q,.lp-trust-in span,.lp-final .lp-wrap > *')];
-  els.forEach(el => { el.classList.add('rv'); el.style.setProperty('--d', Math.min([...el.parentNode.children].indexOf(el), 6) * 70 + 'ms'); });
-  if ('IntersectionObserver' in window) {
-    const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -8% 0px' });
-    requestAnimationFrame(() => els.forEach(el => io.observe(el)));
-  } else els.forEach(el => el.classList.add('in'));
-  // Hero demo: rows stagger in, totals count up, then the late customer pays.
-  page.querySelectorAll('.lp-tr').forEach((r, i) => r.style.setProperty('--i', i));
-  const nums = [...page.querySelectorAll('.lp-stats strong')], goal = [482300, 94, 2];
-  const show = (el, n, i) => { el.textContent = i === 0 ? '₹' + Math.round(n).toLocaleString('en-IN') : Math.round(n) + (i === 1 ? '%' : ''); };
-  nums.forEach((el, i) => show(el, 0, i));
-  setTimeout(() => {
-    const t0 = performance.now();
-    const tick = t => { const p = Math.min((t - t0) / 1200, 1), k = 1 - Math.pow(1 - p, 3); nums.forEach((el, i) => show(el, goal[i] * k, i)); if (p < 1 && page.isConnected) requestAnimationFrame(tick); };
+
+  if (!sticky) return; // policy pages share the header and theme, not the landing motion
+  // Hero: floating cards drift with the pointer; the reminder card works through today's list.
+  const stage = page.querySelector('.lp-stage'), who = page.querySelector('.fl-who'), what = page.querySelector('.fl-what'), rem = page.querySelector('.fl-rem');
+  const REM = [['Nova Retail LLP', '₹86,500 · due in 3 days'], ['Acme Traders', '₹31,800 · due today'], ['Sharma Traders', '₹1,18,000 · 12 days late'], ['Bright Dental', '₹42,000 · 7 days late']];
+  let n = 0;
+  const push = () => { const [a, b] = REM[++n % REM.length]; rem.classList.remove('swap'); void rem.offsetWidth; rem.classList.add('swap'); who.textContent = a; what.textContent = b; };
+  // The collections screen: numbers roll in, a late customer gets a reminder, then pays.
+  const shot = page.querySelector('.lp-demo .lp-shot'), table = shot.querySelector('.lp-table'), month = shot.querySelector('.lp-month');
+  const nums = [...shot.querySelectorAll('.lp-stats strong')], rows = [...shot.querySelectorAll('.lp-tr')];
+  const fmt = [v => '₹' + Math.round(v).toLocaleString('en-IN'), v => Math.round(v) + '%', v => String(Math.round(v))], cur = [0, 0, 0];
+  const roll = to => {
+    const from = [...cur], t0 = performance.now();
+    const tick = t => { const p = Math.min((t - t0) / 900, 1), e = 1 - (1 - p) ** 3; nums.forEach((el, i) => { cur[i] = from[i] + (to[i] - from[i]) * e; el.textContent = fmt[i](cur[i]); }); if (p < 1 && page.isConnected) requestAnimationFrame(tick); };
     requestAnimationFrame(tick);
-  }, 900);
-  setTimeout(() => {
-    if (!page.isConnected) return;
-    const chip = page.querySelector('.lp-c-w'); if (!chip) return;
-    chip.classList.replace('lp-c-w', 'lp-c-d'); chip.textContent = 'Paid via UPI';
-    goal[1] = 96; nums[1].textContent = '96%'; nums[1].classList.add('pop'); nums[2].textContent = '1';
-  }, 3600);
+  };
+  rows.forEach((r, i) => r.style.setProperty('--i', i));
+  const orig = rows.map(r => [r.querySelector('.lp-c').className, r.querySelector('.lp-c').textContent]);
+  const chip = (i, cls, text) => { const c = rows[i].querySelector('.lp-c'); c.className = 'lp-c ' + cls; c.textContent = text; void c.offsetWidth; c.classList.add('flip'); };
+
+  if (reduce) return nums.forEach((el, i) => { el.textContent = fmt[i]([482300, 94, 2][i]); });
+
+  const els = [...page.querySelectorAll('.lp-sec .lp-eyebrow,.lp-sec h2,.lp-sec .lp-lead,.lp-card,.bt,.lp-step,.lp-plan,.lp-box,.lp-q,.lp-final .lp-wrap > *')];
+  els.forEach(el => { el.classList.add('rv'); el.style.setProperty('--d', Math.min([...el.parentNode.children].indexOf(el), 6) * 70 + 'ms'); });
+  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -8% 0px' });
+  requestAnimationFrame(() => els.forEach(el => io.observe(el)));
+
+  stage.addEventListener('pointermove', e => { const b = stage.getBoundingClientRect(); stage.style.setProperty('--px', ((e.clientX - b.left) / b.width - .5).toFixed(3)); stage.style.setProperty('--py', ((e.clientY - b.top) / b.height - .5).toFixed(3)); }, { passive: true });
+  stage.addEventListener('pointerleave', () => { stage.style.setProperty('--px', 0); stage.style.setProperty('--py', 0); });
+  const timer = setInterval(() => { if (!page.isConnected) return clearInterval(timer); if (!document.hidden) push(); }, 2800);
+
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  let visible = false, running = false;
+  const story = async () => {
+    roll([482300, 94, 2]); await wait(1800);
+    chip(1, 'lp-c-s', 'Reminder sent'); await wait(1800);
+    chip(1, 'lp-c-p', 'Paid via UPI'); rows[1].classList.add('paid'); roll([364300, 96, 1]); month.textContent = '₹4.3 lakh collected'; await wait(1800);
+    chip(3, 'lp-c-s', 'Reminder sent'); await wait(1500);
+    chip(0, 'lp-c-s', 'Statement opened'); await wait(3000);
+    table.classList.add('reset'); await wait(300);
+    rows.forEach((r, i) => { r.classList.remove('paid'); const c = r.querySelector('.lp-c'); [c.className, c.textContent] = orig[i]; });
+    month.textContent = '₹3.1 lakh collected'; table.classList.remove('reset');
+  };
+  const loop = async () => { running = true; while (visible && page.isConnected) await story(); running = false; };
+  new IntersectionObserver(([e]) => { visible = e.isIntersecting; if (visible) shot.classList.add('go'); if (visible && !running) loop(); }, { threshold: 0.35 }).observe(shot);
 }
 
 /* ================================================================ operator console */

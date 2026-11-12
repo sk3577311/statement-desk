@@ -5,7 +5,7 @@ const C = require('../crypto');
 const { httpError, limit } = require('../security');
 const { PLANS, effectivePlan, usage, ROLE_RANK, can, need, bookFor, audit, sendMail } = require('../support');
 
-const { today, daysLate, addDays, rupees, linkUrl, sendReminder, parseDays, remindTick, board, statement } = require('../collections');
+const { today, daysLate, addDays, rupees, linkUrl, sendReminder, parseDays, remindTick, board, statement, risk } = require('../collections');
 
 module.exports = function workspaceRoutes(db, auth) {
   const r = require('../router')();
@@ -18,7 +18,8 @@ module.exports = function workspaceRoutes(db, auth) {
   r.get('/', async (req, res) => {
     const w = req.ws, plan = effectivePlan(w);
     res.json({ workspace: { id: w.id, name: w.name, kind: w.kind, createdAt: w.created_at, requireMfa: !!w.require_mfa,
-      remindersOn: !!w.reminders_on, reminderDays: parseDays(w.reminder_days), replyTo: w.reply_to || '', upiId: w.upi_id || '', udyam: w.udyam || '', digestOn: !!w.digest_on }, role: req.role, plan, usage: await usage(db, w.id),
+      remindersOn: !!w.reminders_on, reminderDays: parseDays(w.reminder_days), replyTo: w.reply_to || '', upiId: w.upi_id || '', udyam: w.udyam || '', digestOn: !!w.digest_on, collectionGoal: w.collection_goal == null ? null : Number(w.collection_goal) }, role: req.role, plan, usage: await usage(db, w.id),
+      inbox: (await inboxItems(req, true)).length,
       permissions: Object.fromEntries(['workspace.update', 'workspace.delete', 'workspace.security', 'members.manage', 'books.create', 'books.archive', 'books.assign', 'audit.read', 'billing.read', 'billing.manage', 'books.update', 'invoices.import'].map(p => [p, can(req.role, p)])) });
   });
 
@@ -30,12 +31,13 @@ module.exports = function workspaceRoutes(db, auth) {
       replyTo: z.string().trim().max(254).email().or(z.literal('')).optional(),
       upiId: z.string().trim().max(100).regex(/^([\w.-]{2,256}@[a-zA-Z]{2,64})?$/, 'A UPI ID looks like yourname@bank.').optional(),
       udyam: z.string().trim().toUpperCase().regex(/^(UDYAM-[A-Z]{2}-\d{2}-\d{7})?$/, 'A Udyam number looks like UDYAM-MH-01-0001234.').optional(),
+      collectionGoal: paise.nullable().optional(), // null clears it
     }), req.body);
     if (b.name !== undefined) {
       await db.prepare('UPDATE workspaces SET name = ? WHERE id = ?').run(b.name, req.ws.id);
       await audit(db, req, 'workspace.renamed');
     }
-    const set = { digest_on: b.digestOn, reminders_on: b.remindersOn, reminder_days: b.reminderDays && parseDays(b.reminderDays.join(',')).join(','), reply_to: b.replyTo, upi_id: b.upiId, udyam: b.udyam };
+    const set = { digest_on: b.digestOn, reminders_on: b.remindersOn, reminder_days: b.reminderDays && parseDays(b.reminderDays.join(',')).join(','), reply_to: b.replyTo, upi_id: b.upiId, udyam: b.udyam, collection_goal: b.collectionGoal };
     const keys = Object.keys(set).filter(k => set[k] !== undefined);
     if (keys.length) {
       // nosemgrep: javascript.express.security.injection.tainted-sql-string.tainted-sql-string -- column names come from the fixed list above, never from the request; values are parameters
@@ -200,10 +202,83 @@ module.exports = function workspaceRoutes(db, auth) {
       const wk = Math.floor(daysLate(on, at) / 7);
       if (wk < 4) weeks[wk] += Number(i.bal); else later += Number(i.bal);
     }
-    const habits = [...h.values()].filter(x => x.payments || x.promises || x.outstanding)
-      .map(x => ({ id: x.id, name: x.name, avgLate: x.w ? Math.round(x.lateSum / x.w) : null, payments: x.payments, promises: x.promises, kept: x.kept, outstanding: x.outstanding }))
-      .sort((a, b) => b.outstanding - a.outstanding);
-    res.json({ today: on, scope: can(req.role, 'books.read_all') ? 'all' : 'mine', weeks, later, habits });
+    const habit = x => ({ id: x.id, name: x.name, avgLate: x.w ? Math.round(x.lateSum / x.w) : null, payments: x.payments, promises: x.promises, kept: x.kept, outstanding: x.outstanding });
+    const habits = [...h.values()].filter(x => x.payments || x.promises || x.outstanding).map(habit).sort((a, b) => b.outstanding - a.outstanding);
+    const risks = (await board(db, books, on)).rows.map(([b, a]) => { const r = risk(b, a, habit(h.get(b.id)), on); return r && { id: b.id, name: b.name, outstanding: a.outstanding, overdue: a.overdue, daysLate: a.daysLate, ...r }; })
+      .filter(Boolean).sort((a, b) => b.score - a.score || b.outstanding - a.outstanding);
+    res.json({ today: on, scope: can(req.role, 'books.read_all') ? 'all' : 'mine', weeks, later, habits, risks });
+  });
+
+  // Inbox: what needs a person. Customer replies from the statement link not yet marked handled (last 60 days), and
+  // promises that passed unpaid. `countOnly` skips the texts, for the sidebar badge.
+  const REPLY_TYPE = t => /^Customer says they paid/.test(t) ? 'paid' : /^Customer disputed/.test(t) ? 'dispute' : 'promise';
+  async function inboxItems(req, countOnly = false) {
+    const ids = (await visibleBooks(req)).map(b => b.id), on = today();
+    if (!ids.length) return [];
+    const replies = (await db.query(`SELECT a.id, a.book_id, a.text, a.created_at, b.name FROM activities a JOIN books b ON b.id = a.book_id
+      WHERE a.book_id = ANY($1) AND a.user_id IS NULL AND a.kind IN ('customer', 'promise') AND a.handled_at IS NULL AND a.created_at > $2 ORDER BY a.id DESC LIMIT 200`, [ids, Date.now() - 60 * 864e5])).rows;
+    const missed = (await db.query(`SELECT b.id, b.name, b.promise_on, b.promise_note, SUM(i.amount - i.paid)::bigint AS bal FROM books b JOIN invoices i ON i.book_id = b.id
+      WHERE b.id = ANY($1) AND b.promise_on < $2 AND i.paid < i.amount GROUP BY b.id ORDER BY b.promise_on`, [ids, on])).rows;
+    if (countOnly) return [...replies, ...missed];
+    return [...missed.map(b => ({ id: null, type: 'missed', bookId: b.id, name: b.name, text: `Promised to pay by ${b.promise_on}${b.promise_note ? `: ${b.promise_note}` : ''}`, on: b.promise_on, amount: Number(b.bal) })),
+      ...replies.map(a => ({ id: String(a.id), type: REPLY_TYPE(a.text), bookId: a.book_id, name: a.name, text: a.text, at: Number(a.created_at) }))];
+  }
+  r.get('/inbox', async (req, res) => res.json({ today: today(), items: await inboxItems(req) }));
+  r.post('/inbox/:aid/done', need('books.update'), async (req, res) => {
+    parse(z.object({}).strict(), req.body);
+    const a = /^\d{1,15}$/.test(req.params.aid) && await db.prepare('SELECT a.id, a.book_id FROM activities a JOIN books b ON b.id = a.book_id WHERE a.id = ? AND b.workspace_id = ? AND a.user_id IS NULL').get(req.params.aid, req.ws.id);
+    if (!a) throw httpError(404, 'Not found.', 'not_found');
+    await bookFor(db, req, a.book_id); // members only clear replies from their own customers
+    await db.prepare('UPDATE activities SET handled_at = ? WHERE id = ? AND handled_at IS NULL').run(Date.now(), a.id);
+    await audit(db, req, 'inbox.handled', { target: a.book_id });
+    res.json({ ok: true });
+  });
+
+  // Goals: this month's collections against the goal, my follow-up streak, the team's month and badges.
+  // Streak = days in a row (India time) on which I logged a follow-up or recorded a payment; Sundays never break it.
+  r.get('/pulse', async (req, res) => {
+    const books = await visibleBooks(req), ids = books.map(b => b.id), on = today(), month = on.slice(0, 8) + '01';
+    const prevMonth = addDays(month, -1).slice(0, 8) + '01';
+    const pays = ids.length ? (await db.query('SELECT p.paid_on, p.amount, p.note FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.book_id = ANY($1) AND p.paid_on >= $2', [ids, prevMonth])).rows : [];
+    const daily = {};
+    let collected = 0, last = 0;
+    for (const p of pays) { if (p.paid_on >= month) { collected += Number(p.amount); daily[p.paid_on] = (daily[p.paid_on] || 0) + Number(p.amount); } else last += Number(p.amount); }
+    const since = Date.now() - 120 * 864e5, monthMs = Date.parse(month) - 5.5 * 3600e3;
+    const mine = (await db.query(`SELECT a.created_at AS at FROM activities a JOIN books b ON b.id = a.book_id WHERE b.workspace_id = $1 AND a.user_id = $2 AND a.created_at > $3
+      UNION ALL SELECT p.created_at FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.workspace_id = $1 AND p.created_by = $2 AND p.created_at > $3`, [req.ws.id, req.user.id, since])).rows;
+    const days = new Set(mine.map(r => today(Number(r.at))));
+    const sunday = d => new Date(d).getUTCDay() === 0;
+    let streak = 0, best = 0, run = 0;
+    for (let d = days.has(on) ? on : addDays(on, -1); days.has(d) || sunday(d); d = addDays(d, -1)) if (days.has(d)) streak++;
+    for (let d = addDays(on, -120); d <= on; d = addDays(d, 1)) if (days.has(d)) best = Math.max(best, ++run); else if (!sunday(d)) run = 0;
+    const team = (await db.query(`SELECT u.id, u.name,
+        (SELECT COUNT(*) FROM activities a JOIN books b ON b.id = a.book_id WHERE b.workspace_id = m.workspace_id AND a.user_id = u.id AND a.created_at >= $2)::int AS followups,
+        (SELECT COUNT(*) FROM payments p JOIN invoices i ON i.id = p.invoice_id WHERE i.workspace_id = m.workspace_id AND p.created_by = u.id AND p.created_at >= $2)::int AS payments
+      FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.workspace_id = $1`, [req.ws.id, monthMs])).rows
+      .map(t => ({ id: t.id, name: t.name, followups: t.followups, payments: t.payments, points: t.followups + 3 * t.payments, me: t.id === req.user.id })).sort((a, b) => b.points - a.points);
+    const d = await board(db, books, on);
+    res.json({ today: on, goal: req.ws.collection_goal == null ? null : Number(req.ws.collection_goal), collected, lastMonth: last, daily, streak, best: Math.max(best, streak),
+      activeDays: [...days].filter(x => x >= addDays(on, -27)), team,
+      stats: { customers: d.totals.customers, outstanding: d.totals.outstanding, older90: d.ageing.older, late: d.totals.late, queue: d.queue.length, bankMatched: pays.some(p => /^Bank /.test(p.note || '')), inbox: (await inboxItems(req, true)).length } });
+  });
+
+  // Calendar for one month: invoices falling due, promised dates, and the automatic reminders that will go out
+  // (same rules as remindTick: one email per customer per day, none while a promise is pending or reminders are paused).
+  r.get('/calendar', async (req, res) => {
+    const { month } = parse(z.object({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) }), req.query);
+    const books = await visibleBooks(req), ids = books.map(b => b.id), on = today(), from = month + '-01', to = addDays(addDays(from, 31).slice(0, 8) + '01', -1);
+    const open = ids.length ? (await db.query('SELECT book_id, due_on, amount - paid AS bal FROM invoices WHERE book_id = ANY($1) AND paid < amount', [ids])).rows : [];
+    const byId = new Map(books.map(b => [b.id, b])), ev = new Map();
+    const add = (type, day, b, amount) => { if (day < from || day > to) return; const k = `${type}|${day}|${b.id}`, e = ev.get(k) || { type, day, bookId: b.id, name: b.name, amount: 0 }; e.amount += amount; ev.set(k, e); };
+    const remindDays = req.ws.reminders_on && effectivePlan(req.ws).id !== 'free' ? parseDays(req.ws.reminder_days) : [];
+    for (const i of open) {
+      const b = byId.get(i.book_id), bal = Number(i.bal);
+      add('due', i.due_on, b, bal);
+      if (b.contact_email && !b.reminders_paused) for (const n of remindDays) { const d = addDays(i.due_on, n); if (d >= on && !(b.promise_on && b.promise_on >= d)) add('remind', d, b, bal); }
+    }
+    const owed = new Map(); for (const i of open) owed.set(i.book_id, (owed.get(i.book_id) || 0) + Number(i.bal));
+    for (const b of books) if (b.promise_on && owed.get(b.id)) add('promise', b.promise_on, b, owed.get(b.id));
+    res.json({ today: on, month, remindersOn: remindDays.length > 0, events: [...ev.values()].sort((a, b) => a.day.localeCompare(b.day) || b.amount - a.amount) });
   });
 
   r.post('/books', need('books.create'), async (req, res) => {

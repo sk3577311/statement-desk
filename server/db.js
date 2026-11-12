@@ -190,6 +190,11 @@ ALTER TABLE books ADD COLUMN credit_limit BIGINT CHECK (credit_limit > 0);
 ALTER TABLE workspaces ADD COLUMN digest_on BOOLEAN NOT NULL DEFAULT true, ADD COLUMN last_digest_on TEXT;
 ALTER TABLE activities ADD COLUMN due_on TEXT;
 ` },
+  // Monthly collection goal (paise) and the inbox: a customer reply is cleared when someone marks it handled.
+  { id: 6, name: 'goals and inbox', sql: `
+ALTER TABLE workspaces ADD COLUMN collection_goal BIGINT CHECK (collection_goal > 0);
+ALTER TABLE activities ADD COLUMN handled_at BIGINT;
+` },
 ];
 
 // SQL is written with ? placeholders; Postgres wants $1, $2, ... (no query here contains a literal ?).
