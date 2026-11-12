@@ -269,7 +269,7 @@ async function routeInner() {
     if (hash === '/') { root.replaceChildren(pageHome()); return; }
     authFrame(h('h2', null, 'Cannot reach the server'), h('p', { class: 'muted' }, e.message), h('button', { class: 'btn', onclick: route }, 'Try again')); return;
   }
-  const pub = { login: pageLogin, signup: pageSignup, forgot: pageForgot, reset: pageReset, verify: pageVerify, invite: pageInvite, mfa: pageMfa, s: pageStatement, security: pageDoc, privacy: pageDoc, terms: pageDoc };
+  const pub = { login: pageLogin, signup: pageSignup, forgot: pageForgot, reset: pageReset, verify: pageVerify, invite: pageInvite, mfa: pageMfa, s: pageStatement, security: pageDoc, privacy: pageDoc, terms: pageDoc, demo: pageDemo };
   const TITLES = { login: 'Log in', signup: 'Sign up', forgot: 'Forgot password', reset: 'New password', verify: 'Confirm email', invite: 'Invitation', mfa: 'Two-step sign-in' };
   if (pub[p0]) { document.title = TITLES[p0] ? `${TITLES[p0]} · ${G.appName}` : G.appName; return pub[p0](p0 in DOCS ? p0 : p1); }
   if (!me.user) { if (hash === '/') return root.replaceChildren(pageHome()); sessionStorage.setItem('after', hash); return go(me.mfaPending ? '/mfa' : '/login'); }
@@ -552,6 +552,16 @@ function bubbles(books, W, H) {
 }
 const ageIdx = d => !d || d <= 0 ? 0 : d <= 30 ? 1 : d <= 60 ? 2 : d <= 90 ? 3 : 4;
 
+// The money map panel. pick(b), when given, replaces the link (used by the public demo).
+function moneyMap(books, href, pick) {
+  const W = 1000, H = 300, ps = bubbles(books, W, H);
+  return ps.length ? h('section', { class: 'panel stack', 'aria-label': 'Money map' },
+    h('div', { class: 'spread' }, h('h2', null, 'Money map'), h('span', { class: 'small muted' }, 'Bigger bubble, more owed. Further right, later.')),
+    h('div', { class: 'mm-w' }, h('div', { class: 'mm-in' },
+      h('div', { class: 'mm' }, ps.map(({ b, x, y, r }, i) => h('a', { class: 'mm-b age-' + ageIdx(b.daysLate), href: href(b), onclick: pick ? e => { e.preventDefault(); pick(b); } : null, title: `${b.name} · ${rs(b.outstanding)}${b.daysLate ? ` · ${b.daysLate} days late` : ''}`, style: `left:${x / W * 100}%; top:${y / H * 100}%; width:${r * 2 / W * 100}%; --d:${i * 30}ms` }, r >= 26 ? b.name.split(/\s+/)[0] : null))),
+      h('div', { class: 'mm-ax' }, ['Not due', '30 days', '60 days', '90 days', '120+'].map(t => h('span', null, t)))))) : '';
+}
+
 async function pageBoard(info) {
   const wid = info.workspace.id, n = nouns();
   let data = await api('GET', `/api/w/${wid}/books`);
@@ -590,14 +600,7 @@ async function pageBoard(info) {
       h('div', { class: 'age-legend' }, AGE.map(([k, l], i) => h('div', null, h('span', { class: 'small muted' }, h('i', { class: 'age-' + i }), l), h('b', { class: 'num' }, rs(data.ageing[k])))))) : '');
   };
   const mapBox = h('div');
-  const drawMap = () => {
-    const W = 1000, H = 300, ps = bubbles(data.books, W, H);
-    mapBox.replaceChildren(ps.length ? h('section', { class: 'panel stack', 'aria-label': 'Money map' },
-      h('div', { class: 'spread' }, h('h2', null, 'Money map'), h('span', { class: 'small muted' }, 'Bigger bubble, more owed. Further right, later.')),
-      h('div', { class: 'mm-w' }, h('div', { class: 'mm-in' },
-        h('div', { class: 'mm' }, ps.map(({ b, x, y, r }, i) => h('a', { class: 'mm-b age-' + ageIdx(b.daysLate), href: `#/w/${wid}/books/${b.id}`, title: `${b.name} · ${rs(b.outstanding)}${b.daysLate ? ` · ${b.daysLate} days late` : ''}`, style: `left:${x / W * 100}%; top:${y / H * 100}%; width:${r * 2 / W * 100}%; --d:${i * 30}ms` }, r >= 26 ? b.name.split(/\s+/)[0] : null))),
-        h('div', { class: 'mm-ax' }, ['Not due', '30 days', '60 days', '90 days', '120+'].map(t => h('span', null, t)))))) : '');
-  };
+  const drawMap = () => mapBox.replaceChildren(moneyMap(data.books, b => `#/w/${wid}/books/${b.id}`));
   const todayNote = h('div');
   const drawToday = () => (todayNote.hidden = !data.queue.length, todayNote).replaceChildren(data.queue.length ? h('a', { class: 'banner go', href: `#/w/${wid}/today` }, h('span', { class: 'pill' }, 'Today'), `${data.queue.length} ${data.queue.length === 1 ? n.one : n.many} to follow up, most urgent first.`, h('b', null, 'Start →')) : '');
   G.refresh = async () => { data = await api('GET', `/api/w/${wid}/books`); G.books = { wid, list: data.books }; drawTiles(); drawAgeing(); drawMap(); drawToday(); render(); };
@@ -1652,6 +1655,8 @@ function showCodes(codes) {
     h('button', { class: 'btn primary', onclick: close }, 'I saved them')]);
 }
 
+// Used only if /api/me is unreachable; the server's PLANS are the source of truth.
+const PLAN_FALLBACK = { free: { name: 'Free', priceInr: 0, books: 10, seats: 1 }, pro: { name: 'Pro', priceInr: 499, books: 250, seats: 3 }, firm: { name: 'Business', priceInr: 2499, books: 2500, seats: 15 } };
 function pageHome() {
   const scroll = id => e => { e.preventDefault(); document.getElementById(id)?.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' }); };
   const jump = (id, label, cls) => h('a', { href: '#/', class: cls, onclick: scroll(id) }, label);
@@ -1690,7 +1695,7 @@ function pageHome() {
           h('span', { class: 'lp-appicon', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'), h('i')),
           h('h1', { 'aria-label': 'Get paid on time, without the chasing.' }, h('span', { 'aria-hidden': 'true' }, words('Get paid on time,', 0), h('span', { class: 'lp-h1b' }, words('without the chasing.', 4)))),
           h('p', { class: 'lp-sub' }, 'Import unpaid invoices from Tally or Excel. Customers get a statement with a UPI pay button, reminders go out on their own, and your team gets one ranked list of who to call.'),
-          h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free', h('span', { class: 'lp-arr', 'aria-hidden': 'true' }, '→')), jump('how', 'See how it works', 'lp-btn line lg')),
+          h('div', { class: 'lp-cta' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free', h('span', { class: 'lp-arr', 'aria-hidden': 'true' }, '→')), h('a', { class: 'lp-btn line lg', href: '#/demo' }, 'Try the demo')),
           h('p', { class: 'lp-fine' }, trial ? `Pro free for your first ${trial}. No card needed.` : 'Free plan available. No card needed.'), h('p', { class: 'lp-hint' }, 'Psst: the cards are draggable.')))),
       h('section', { class: 'lp-trust' }, h('div', { class: 'lp-trust-in' }, [0, 1].map(k => h('div', { class: 'lp-mq', 'aria-hidden': k ? 'true' : null },
         ['Imports from Tally and Excel', 'UPI pay link and QR', 'Automatic email reminders', 'Bank statement matching', 'Customers reply on the link', 'GST 180-day alerts', 'MSME interest worked out', 'Two-step sign-in and audit trail'].map(t => h('span', null, tick.cloneNode(true), t)))))),
@@ -1759,9 +1764,12 @@ function pageHome() {
         h('p', { class: 'lp-eyebrow' }, 'Pricing'), h('h2', null, 'Simple plans that grow with your customers'),
         h('p', { class: 'lp-lead' }, trial ? `Every new workspace gets Pro free for the first ${trial}, so you can try it on real customers. Keep it, or stay on Free.` : 'Start free. Upgrade when you add customers or teammates.'),
         h('div', { class: 'lp-plans' },
-          plan('Free', '₹0', 'Try it on your top customers.', ['10 customers', '1 seat', 'Statement links with UPI', 'Reminders you send']),
-          plan('Pro', '₹499', 'For small businesses.', ['250 customers', '3 seats', 'Automatic reminders', 'Audit trail'], true),
-          plan('Business', '₹2,499', 'For distributors and growing teams.', ['2,500 customers', '15 seats', 'Everything in Pro', 'Role-based access'])))),
+          [['free', 'Try it on your top customers.', ['Statement links with UPI', 'Reminders you send']],
+          ['pro', 'For small businesses.', ['Automatic reminders', 'Audit trail'], true],
+          ['firm', 'For distributors and growing teams.', ['Everything in Pro', 'Role-based access']]].map(([id, blurb, extra, feat]) => {
+            const p = (G.me?.plans || []).find(x => x.id === id) || PLAN_FALLBACK[id];
+            return plan(p.name, inr(p.priceInr), blurb, [`${p.books.toLocaleString('en-IN')} customers`, `${p.seats} seat${p.seats === 1 ? '' : 's'}`, ...extra], feat);
+          })))),
       h('section', { class: 'lp-sec', id: 'faq' }, h('div', { class: 'lp-wrap lp-faq' },
         h('p', { class: 'lp-eyebrow' }, 'FAQ'), h('h2', null, 'Questions, answered'),
         faq('Do my customers need an account?', 'No. They open a private link from the email. It shows only their own invoices, and you can replace the link at any time.'),
@@ -1850,6 +1858,36 @@ const DOCS = {
 };
 const P = (...parts) => h('p', null, ...parts);
 function mailLink() { const m = G.me?.contactEmail || ''; return h('a', { href: 'mailto:' + m }, m); }
+// Public, no-login sample of the desk. Fake data, nothing is saved or sent.
+function pageDemo() {
+  const L = 100; // rupees → paise
+  const books = [['Bhatia Logistics', 223000, 95, 2], ['Kiran Textiles', 178500, 41, 3], ['Anand Exports', 145000, 0, 1], ['Mehta Foods', 128500, 3, 2], ['Sharma Traders', 118000, 52, 3], ['Nova Retail LLP', 59200, 37, 2], ['Kapoor & Sons', 24000, 18, 1], ['Green Leaf Café', 9800, 18, 1]]
+    .map(([name, o, daysLate, open], i) => ({ id: i, name, outstanding: o * L, overdue: daysLate ? o * L : 0, daysLate, open }));
+  const sum = k => books.reduce((t, b) => t + b[k], 0);
+  const tile = (label, v, sub) => h('div', null, h('span', { class: 'small muted' }, label), h('span', { class: 'v' }, v), h('span', { class: 'tiny faint' }, sub));
+  const pickBox = h('section', { class: 'panel stack dm-pick', 'aria-live': 'polite' });
+  const pick = b => pickBox.replaceChildren(
+    h('div', { class: 'spread' }, h('h2', null, b.name), h('span', { class: 'pill' + (b.daysLate > 60 ? ' bad' : '') }, b.daysLate ? `${b.daysLate} days late` : 'Not due yet')),
+    h('p', { class: 'muted', style: 'margin:0' }, `${rs(b.outstanding)} across ${b.open} invoice${b.open === 1 ? '' : 's'}. ` + (b.daysLate > 45 ? 'Past 45 days, so you can claim MSME interest on this.' : 'No interest claim yet.')),
+    h('div', { class: 'row' },
+      h('button', { class: 'btn primary sm', type: 'button', onclick: () => toast('In your account this emails the statement with a UPI pay button. Here, nothing is sent.') }, 'Email statement'),
+      h('button', { class: 'btn sm', type: 'button', onclick: () => toast('In your account this logs the promise and pauses reminders until that date.') }, 'Log a promise')));
+  pick(books[0]);
+  const page = h('div', { class: 'lp' },
+    lpNav([h('a', { href: '#/' }, 'Product'), h('a', { href: '#/demo', 'aria-current': 'page' }, 'Demo')]),
+    h('main', { class: 'lp-doc' }, h('div', { class: 'lp-wrap stack dm' },
+      h('header', { class: 'lp-doc-head' }, h('p', { class: 'lp-eyebrow' }, 'Live demo'), h('h1', null, 'Try the desk. No sign-up.'), h('p', { class: 'lp-lead' }, 'Sample customers and amounts. Click a bubble to open a customer. Nothing here is saved or emailed.')),
+      h('div', { class: 'statbar', role: 'group', 'aria-label': 'Totals' },
+        tile('Outstanding', rs(sum('outstanding')), `${books.length} customers`), tile('Overdue', rs(sum('overdue')), `${books.filter(b => b.overdue).length} customers late`),
+        tile('Promised', '1', 'payment promise'), tile('Collected this month', rs(95600 * L), 'recorded payments')),
+      moneyMap(books, () => '#/demo', pick), pickBox,
+      h('div', { class: 'lp-cta', style: 'justify-content:flex-start' }, h('a', { class: 'lp-btn solid lg', href: '#/signup' }, 'Start free with your own invoices', h('span', { class: 'lp-arr', 'aria-hidden': 'true' }, '→')), h('a', { class: 'lp-btn line lg', href: '#/' }, 'Back to the product')))),
+    lpFoot());
+  lpInit(page);
+  document.title = 'Live demo · ' + G.appName;
+  root.replaceChildren(page);
+}
+
 function pageDoc(kind) {
   const d = DOCS[kind](), body = b => { b = typeof b === 'function' ? b() : b; return Array.isArray(b) ? h('ul', null, b.map(x => h('li', null, x))) : typeof b === 'string' ? P(b) : b; };
   const others = Object.keys(DOCS).filter(k => k !== kind).map(k => h('a', { href: '#/' + k }, DOCS[k]().eyebrow));

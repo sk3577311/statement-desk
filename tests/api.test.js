@@ -83,6 +83,12 @@ test('security headers are set', async () => {
   assert.equal(r.headers.get('x-powered-by'), null);
 });
 
+test('signed-out visitors get the plan prices the server charges (landing page reads them)', async () => {
+  const { plans } = await (await fetch(BASE + '/api/me')).json();
+  const price = Object.fromEntries(plans.map(p => [p.id, p.priceInr]));
+  assert.deepEqual(price, { free: 0, pro: 499, firm: 2499 });
+});
+
 test('crawlers: robots.txt, sitemap and a real 404 page; unknown API paths stay JSON', async () => {
   assert.match(await (await fetch(BASE + '/robots.txt')).text(), /Disallow: \/api\/[\s\S]*Sitemap: http.*\/sitemap\.xml/);
   assert.match(await (await fetch(BASE + '/sitemap.xml')).text(), /<loc>http[^<]*\/<\/loc>/);

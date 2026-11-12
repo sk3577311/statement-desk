@@ -91,10 +91,12 @@ async function sendMail(to, subject, text, replyTo) {
   }
 }
 async function deliver(to, subject, text, replyTo) {
+  // Mailbox providers like a way to opt out; replies go to the business, so that is where "stop" goes.
+  const headers = replyTo ? { 'List-Unsubscribe': `<mailto:${replyTo}?subject=Stop%20reminders>` } : undefined;
   if (cfg.RESEND_API_KEY) {
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST', headers: { authorization: `Bearer ${cfg.RESEND_API_KEY}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ from: cfg.MAIL_FROM, to: [to], subject, text, html: mailHtml(text), ...(replyTo && { reply_to: replyTo }) }),
+      body: JSON.stringify({ from: cfg.MAIL_FROM, to: [to], subject, text, html: mailHtml(text), ...(replyTo && { reply_to: replyTo }), ...(headers && { headers }) }),
     });
     if (res.status !== 200) throw new Error(`Email provider refused the message (${res.status}): ${(await res.text()).slice(0, 200)}`);
     return;
@@ -104,14 +106,14 @@ async function deliver(to, subject, text, replyTo) {
     const html = mailHtml(text);
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST', headers: { 'api-key': cfg.BREVO_API_KEY, 'content-type': 'application/json', accept: 'application/json' },
-      body: JSON.stringify({ sender: { name: from[1] || cfg.APP_NAME, email: from[2] }, to: [{ email: to }], subject, textContent: text, htmlContent: html, ...(replyTo && { replyTo: { email: replyTo } }) }),
+      body: JSON.stringify({ sender: { name: from[1] || cfg.APP_NAME, email: from[2] }, to: [{ email: to }], subject, textContent: text, htmlContent: html, ...(replyTo && { replyTo: { email: replyTo } }), ...(headers && { headers }) }),
     });
     if (res.status !== 201) throw new Error(`Email provider refused the message (${res.status}): ${(await res.text()).slice(0, 200)}`);
     return;
   }
   if (cfg.SMTP_URL) {
     if (!transport) transport = require('nodemailer').createTransport(cfg.SMTP_URL);
-    await transport.sendMail({ from: cfg.MAIL_FROM, to, subject, text, ...(replyTo && { replyTo }) });
+    await transport.sendMail({ from: cfg.MAIL_FROM, to, subject, text, ...(replyTo && { replyTo }), ...(headers && { headers }) });
     return;
   }
   if (cfg.isProd) throw new Error('No email transport configured');

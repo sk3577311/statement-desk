@@ -1313,3 +1313,10 @@ tr.paid td{color:var(--ink-3); text-decoration:line-through; text-decoration-col
 .mm-b:hover,.mm-b:focus-visible{transform:translate(-50%,-50%) scale(1.12); z-index:3; box-shadow:0 16px 30px -10px rgba(20,10,60,.6)}
 @media (prefers-reduced-motion:no-preference){.mm-b{animation:sd-pop .5s cubic-bezier(.2,.8,.2,1) both; animation-delay:var(--d,0s)}}
 .mm-ax{display:flex; justify-content:space-between; padding:8px 4px 0; font-size:.72rem; color:var(--ink-3)}
+
+/* public demo */
+.dm{padding-block:40px 80px}
+.dm .statbar>div{background:var(--surface); padding:14px 16px; display:grid; gap:2px}
+.dm .lp-doc-head{margin-bottom:0}
+.dm .panel{padding:20px}
+.mm a.mm-b{color:#fff} .mm a.mm-b.age-1,.mm a.mm-b.age-2{color:#1a1200}

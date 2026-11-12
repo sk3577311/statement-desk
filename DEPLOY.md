@@ -89,3 +89,15 @@ Create a free job at cron-job.org that requests `https://<your-app>/livez` every
 - Render deploys only when all of these pass.
 
 **Not covered:** a human penetration test. GitHub's own code scanning and secret scanning are paid for private repositories, which is why the open-source tools above are used instead. Before your first paying customer, run OWASP ZAP (free) against the live site, and get an independent review when revenue allows.
+
+
+## Email that reaches the inbox
+
+Reminders go to your customers' customers' inboxes, so authentication matters more than for sign-up emails.
+
+1. Send from your own domain: `MAIL_FROM=Statement Desk <no-reply@yourdomain.in>`, with that domain verified in Resend (or Brevo).
+2. Publish the DKIM, SPF and MX records the provider shows, plus a DMARC record such as `v=DMARC1; p=none; rua=mailto:you@yourdomain.in`.
+3. Run `npm run check:mail -- yourdomain.in`. It reports SPF, DKIM and DMARC and exits non-zero if any is missing. DNS changes can take a while to show up, and some resolvers cache a "not found" answer, so re-run before assuming a record is wrong.
+4. Send a test reminder to a Gmail and an Outlook address. In Gmail, "Show original" should read `SPF: PASS`, `DKIM: PASS`, `DMARC: PASS`.
+5. After a few clean weeks, tighten DMARC to `p=quarantine`.
+6. Reminders carry a `List-Unsubscribe` header that points at the business's reply-to address, so customers who ask to stop can do it from their mail app. Honour those replies by pausing reminders for that customer.
